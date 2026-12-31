@@ -17,7 +17,9 @@ import {
   type Asset,
   type LineageInfo,
   type PNGMetaInfo,
+  type Recipe,
 } from "../mygo";
+import { defaultRecipeID, findRecipeByCapability } from "../utils/recipeMatch";
 
 export interface LightboxTarget {
   path: string;
@@ -31,6 +33,7 @@ export interface LightboxTarget {
 
 interface LightboxModalProps {
   target: LightboxTarget;
+  recipes: Recipe[];
   fileURL: (p: string) => string;
   onClose: () => void;
   onNavigateAsset?: (asset: Asset) => void;
@@ -56,6 +59,7 @@ const STAGES = [
 
 export const LightboxModal: React.FC<LightboxModalProps> = ({
   target,
+  recipes,
   fileURL,
   onClose,
   onNavigateAsset,
@@ -279,93 +283,120 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
           </div>
         )}
 
-        {/* Next-step creative handoff actions */}
-        {isImage && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div className="field-label">送入下一工序（自动记录血缘）</div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-              <button
-                className="btn sm"
-                onClick={() => {
-                  onClose();
-                  onSendToStudio({
-                    recipeID: "krea2-style-ref",
-                    inputImage: target.path,
-                    projectSlug: target.projectSlug,
-                    sourceAssetID: target.asset?.id,
-                  });
-                }}
-              >
-                <ArrowRight size={12} />
-                风格迁移
-              </button>
-              <button
-                className="btn sm"
-                onClick={() => {
-                  onClose();
-                  onSendToStudio({
-                    recipeID: "flux3-klein-edit",
-                    inputImage: target.path,
-                    projectSlug: target.projectSlug,
-                    sourceAssetID: target.asset?.id,
-                  });
-                }}
-              >
-                <ArrowRight size={12} />
-                指令改图
-              </button>
-              <button
-                className="btn sm"
-                onClick={() => {
-                  onClose();
-                  onSendToStudio({
-                    recipeID: "fast-4x-upscale",
-                    inputImage: target.path,
-                    projectSlug: target.projectSlug,
-                    sourceAssetID: target.asset?.id,
-                  });
-                }}
-              >
-                <ArrowRight size={12} />
-                4x 放大
-              </button>
-              <button
-                className="btn sm"
-                onClick={() => {
-                  onClose();
-                  onSendToStudio({
-                    recipeID: "minimax-h3-ref2v",
-                    inputImage: target.path,
-                    projectSlug: target.projectSlug,
-                    sourceAssetID: target.asset?.id,
-                  });
-                }}
-              >
-                <ArrowRight size={12} />
-                生成视频
-              </button>
+        {/* Next-step creative handoff actions (resolved dynamically by recipe capability) */}
+        {isImage && (() => {
+          const styleRecipe = findRecipeByCapability(recipes, "edit", {
+            requireImage: true,
+            preferTag: "style",
+          });
+          const editRecipe =
+            findRecipeByCapability(recipes, "edit", {
+              requireImage: true,
+              excludeID: styleRecipe?.schema.id,
+            }) || styleRecipe;
+          const upscaleRecipe = findRecipeByCapability(recipes, "upscale", {
+            requireImage: true,
+          });
+          const videoRecipe = findRecipeByCapability(recipes, "video", {
+            requireImage: true,
+          });
+          const reproduceID = target.asset?.recipe_id || defaultRecipeID(recipes);
+
+          return (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div className="field-label">送入下一工序（自动记录血缘）</div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                {styleRecipe && (
+                  <button
+                    className="btn sm"
+                    onClick={() => {
+                      onClose();
+                      onSendToStudio({
+                        recipeID: styleRecipe.schema.id,
+                        inputImage: target.path,
+                        projectSlug: target.projectSlug,
+                        sourceAssetID: target.asset?.id,
+                      });
+                    }}
+                  >
+                    <ArrowRight size={12} />
+                    风格迁移
+                  </button>
+                )}
+                {editRecipe && (
+                  <button
+                    className="btn sm"
+                    onClick={() => {
+                      onClose();
+                      onSendToStudio({
+                        recipeID: editRecipe.schema.id,
+                        inputImage: target.path,
+                        projectSlug: target.projectSlug,
+                        sourceAssetID: target.asset?.id,
+                      });
+                    }}
+                  >
+                    <ArrowRight size={12} />
+                    指令改图
+                  </button>
+                )}
+                {upscaleRecipe && (
+                  <button
+                    className="btn sm"
+                    onClick={() => {
+                      onClose();
+                      onSendToStudio({
+                        recipeID: upscaleRecipe.schema.id,
+                        inputImage: target.path,
+                        projectSlug: target.projectSlug,
+                        sourceAssetID: target.asset?.id,
+                      });
+                    }}
+                  >
+                    <ArrowRight size={12} />
+                    高清放大
+                  </button>
+                )}
+                {videoRecipe && (
+                  <button
+                    className="btn sm"
+                    onClick={() => {
+                      onClose();
+                      onSendToStudio({
+                        recipeID: videoRecipe.schema.id,
+                        inputImage: target.path,
+                        projectSlug: target.projectSlug,
+                        sourceAssetID: target.asset?.id,
+                      });
+                    }}
+                  >
+                    <ArrowRight size={12} />
+                    生成视频
+                  </button>
+                )}
+              </div>
+              {(target.asset?.recipe_id || effectivePrompt) && reproduceID && (
+                <button
+                  className="btn primary sm"
+                  onClick={() => {
+                    onClose();
+                    onSendToStudio({
+                      recipeID: reproduceID,
+                      params: target.asset?.params || {
+                        prompt: effectivePrompt,
+                        seed: effectiveSeed ?? -1,
+                      },
+                      projectSlug: target.projectSlug,
+                    });
+                  }}
+                >
+                  <RotateCcw size={12} />
+                  复现参数到创作台
+                </button>
+              )}
             </div>
-            {(target.asset?.recipe_id || effectivePrompt) && (
-              <button
-                className="btn primary sm"
-                onClick={() => {
-                  onClose();
-                  onSendToStudio({
-                    recipeID: target.asset?.recipe_id || "krea2-turbo-int8",
-                    params: target.asset?.params || {
-                      prompt: effectivePrompt,
-                      seed: effectiveSeed ?? -1,
-                    },
-                    projectSlug: target.projectSlug,
-                  });
-                }}
-              >
-                <RotateCcw size={12} />
-                复现参数到创作台
-              </button>
-            )}
-          </div>
-        )}
+          );
+        })()}
 
         {/* Asset Lineage Trail */}
         {lineage && (lineage.ancestors.length > 0 || lineage.children.length > 0) && (

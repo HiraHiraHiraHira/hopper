@@ -59,10 +59,16 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const [busy, setBusy] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
-  const [newRecipeID, setNewRecipeID] = useState(recipes[0]?.schema.id || "krea2-turbo-int8");
+  const [newRecipeID, setNewRecipeID] = useState(recipes[0]?.schema.id || "");
   const [newPrompt, setNewPrompt] = useState("");
   const [newNote, setNewNote] = useState("");
   const [newProject, setNewProject] = useState("");
+
+  useEffect(() => {
+    if (!newRecipeID && recipes.length > 0) {
+      setNewRecipeID(recipes[0].schema.id);
+    }
+  }, [recipes, newRecipeID]);
 
   const visibleItems = useMemo(() => {
     if (filter === "all") return items;

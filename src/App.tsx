@@ -30,6 +30,7 @@ import {
 } from "./mygo";
 import { HopperLogo } from "./components/HopperLogo";
 import { LightboxModal, type LightboxTarget } from "./components/LightboxModal";
+import { defaultRecipeID, findRecipeForLoraArch } from "./utils/recipeMatch";
 import { InboxView } from "./views/InboxView";
 import { StudioView } from "./views/StudioView";
 import { ProjectsView } from "./views/ProjectsView";
@@ -74,7 +75,7 @@ export const App: React.FC = () => {
   const [catalog, setCatalog] = useState<CatalogSnapshot>({ models: [], loras: [] });
 
   // Studio active state
-  const [studioRecipeID, setStudioRecipeID] = useState("krea2-turbo-int8");
+  const [studioRecipeID, setStudioRecipeID] = useState("");
   const [studioValues, setStudioValues] = useState<Record<string, unknown>>({});
   const [studioProjectSlug, setStudioProjectSlug] = useState("");
   const [studioSourceAssetID, setStudioSourceAssetID] = useState("");
@@ -104,7 +105,9 @@ export const App: React.FC = () => {
 
   const reloadRecipes = useCallback(async () => {
     const list = await HopperService.getRecipes();
-    setRecipes(list || []);
+    const next = list || [];
+    setRecipes(next);
+    setStudioRecipeID((cur) => (cur && next.some((r) => r.schema.id === cur) ? cur : defaultRecipeID(next)));
   }, []);
 
   const reloadInbox = useCallback(async () => {
@@ -214,17 +217,9 @@ export const App: React.FC = () => {
 
   const attachLoraInStudio = useCallback(
     (lr: LoraEntry) => {
-      // Pick best compatible recipe by arch
-      const arch = lr.arch.toLowerCase();
-      let targetID = studioRecipeID;
-      if (arch.includes("krea")) targetID = "krea2-turbo-int8";
-      else if (arch.includes("anima")) targetID = "anima-turbo";
-      else if (arch.includes("z-image")) targetID = "zimage-turbo-int8";
-      else if (arch.includes("noob")) targetID = "noobai-xl-eps";
-      else if (arch.includes("sdxl")) targetID = "sdxl-film-portrait";
-      else if (arch.includes("moss")) targetID = "moss-sft-cn";
-
-      setStudioRecipeID(targetID);
+      const matched = findRecipeForLoraArch(recipes, lr.arch);
+      const targetID = matched?.schema.id || studioRecipeID || defaultRecipeID(recipes);
+      if (targetID) setStudioRecipeID(targetID);
       setStudioValues((prev) => {
         const cur = Array.isArray(prev.loras) ? [...prev.loras] : [];
         if (cur.length < 3) {
@@ -233,9 +228,9 @@ export const App: React.FC = () => {
         return { ...prev, loras: cur };
       });
       setTab("studio");
-      notify(`已将 ${lr.name} 挂载至 ${targetID}`);
+      notify(`已将 ${lr.name} 挂载至 ${matched?.schema.name || targetID}`);
     },
-    [studioRecipeID, notify]
+    [recipes, studioRecipeID, notify]
   );
 
   const pendingInboxCount = inboxItems.filter((i) => i.status === "pending").length;
@@ -616,6 +611,7 @@ export const App: React.FC = () => {
       {lightbox && (
         <LightboxModal
           target={lightbox}
+          recipes={recipes}
           fileURL={fileURL}
           onClose={() => setLightbox(null)}
           onNavigateAsset={(nextAsset: Asset) => {

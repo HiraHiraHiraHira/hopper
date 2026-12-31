@@ -22,6 +22,7 @@ import {
   type Schema,
 } from "../mygo";
 import { DynamicForm } from "../components/DynamicForm";
+import { findRecipeByCapability, findRunnerByCategory } from "../utils/recipeMatch";
 
 interface StudioViewProps {
   recipes: Recipe[];
@@ -208,6 +209,19 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const stageIsAudio = /\.(mp3|wav|flac|ogg|m4a|opus)$/i.test(stagePath);
   const stageIs3D = /\.(glb|gltf|obj|stl|ply)$/i.test(stagePath);
   const stageIsImage = Boolean(stagePath) && !stageIsVideo && !stageIsAudio && !stageIs3D;
+
+  const quickUpscaleRecipe = useMemo(
+    () => findRecipeByCapability(recipes, "upscale", { requireImage: true }),
+    [recipes]
+  );
+  const quickEditRecipe = useMemo(
+    () => findRecipeByCapability(recipes, "edit", { requireImage: true }),
+    [recipes]
+  );
+  const quickUpscaleRunner = useMemo(
+    () => findRunnerByCategory(runners, "upscale", true),
+    [runners]
+  );
 
   return (
     <div className="studio-shell">
@@ -517,37 +531,41 @@ export const StudioView: React.FC<StudioViewProps> = ({
             <div style={{ display: "flex", gap: 6 }}>
               {stageIsImage && (
                 <>
-                  <button
-                    className="btn sm"
-                    onClick={() => {
-                      onSelectRecipe("fast-4x-upscale");
-                      onChangeValues({ input_image: stagePath });
-                    }}
-                  >
-                    <ArrowRight size={12} />
-                    4x 放大
-                  </button>
-                  <button
-                    className="btn sm"
-                    onClick={() => {
-                      onSelectRecipe("flux3-klein-edit");
-                      onChangeValues({ input_image: stagePath });
-                    }}
-                  >
-                    <ArrowRight size={12} />
-                    改图
-                  </button>
-                  {runners.some((r) => r.id === "seedvr2-7b") && (
+                  {quickUpscaleRecipe && (
+                    <button
+                      className="btn sm"
+                      onClick={() => {
+                        onSelectRecipe(quickUpscaleRecipe.schema.id);
+                        onChangeValues({ input_image: stagePath });
+                      }}
+                    >
+                      <ArrowRight size={12} />
+                      高清放大
+                    </button>
+                  )}
+                  {quickEditRecipe && (
+                    <button
+                      className="btn sm"
+                      onClick={() => {
+                        onSelectRecipe(quickEditRecipe.schema.id);
+                        onChangeValues({ input_image: stagePath });
+                      }}
+                    >
+                      <ArrowRight size={12} />
+                      改图
+                    </button>
+                  )}
+                  {quickUpscaleRunner && (
                     <button
                       className="btn sm"
                       onClick={() => {
                         setMode("runner");
-                        setSelectedRunnerID("seedvr2-7b");
+                        setSelectedRunnerID(quickUpscaleRunner.id);
                         setRunnerValues({ input_image: stagePath });
                       }}
                     >
                       <ArrowRight size={12} />
-                      SeedVR2
+                      外部超分
                     </button>
                   )}
                 </>
