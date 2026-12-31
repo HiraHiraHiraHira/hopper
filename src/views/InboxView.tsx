@@ -57,6 +57,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const [editParams, setEditParams] = useState<Record<string, unknown>>({});
   const [editProject, setEditProject] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  const [checkedIDs, setCheckedIDs] = useState<string[]>([]);
   const [newOpen, setNewOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newRecipeID, setNewRecipeID] = useState(recipes[0]?.schema.id || "");
@@ -74,6 +75,66 @@ export const InboxView: React.FC<InboxViewProps> = ({
     if (filter === "all") return items;
     return items.filter((it) => it.status === "pending" || it.status === "running");
   }, [items, filter]);
+
+  const pendingVisible = useMemo(
+    () => visibleItems.filter((it) => it.status === "pending"),
+    [visibleItems]
+  );
+
+  const validChecked = useMemo(() => {
+    const pendingSet = new Set(pendingVisible.map((it) => it.id));
+    return checkedIDs.filter((id) => pendingSet.has(id));
+  }, [checkedIDs, pendingVisible]);
+
+  const toggleChecked = (id: string) => {
+    setCheckedIDs((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectAllPending = () => {
+    if (validChecked.length === pendingVisible.length && pendingVisible.length > 0) {
+      setCheckedIDs([]);
+    } else {
+      setCheckedIDs(pendingVisible.map((it) => it.id));
+    }
+  };
+
+  const handleBatchApprove = async () => {
+    if (validChecked.length === 0) return;
+    setBusy(true);
+    try {
+      const res = await HopperService.approveInboxBatch(validChecked);
+      const okCount = Number((res as Record<string, unknown>)?.approved || 0);
+      const failCount = Number((res as Record<string, unknown>)?.failed || 0);
+      setCheckedIDs([]);
+      await onRefresh();
+      onNotify(
+        failCount > 0
+          ? `已批量放行 ${okCount} 项，${failCount} 项失败`
+          : `已按单卡队列顺序批量放行 ${okCount} 项`
+      );
+    } catch (e) {
+      onNotify(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBatchDismiss = async () => {
+    if (validChecked.length === 0) return;
+    setBusy(true);
+    try {
+      const cnt = await HopperService.dismissInboxBatch(validChecked);
+      setCheckedIDs([]);
+      await onRefresh();
+      onNotify(`已批量归档 ${cnt} 项`);
+    } catch (e) {
+      onNotify(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const selected = useMemo(() => {
     return visibleItems.find((x) => x.id === selectedID) || visibleItems[0] || null;
@@ -172,21 +233,75 @@ export const InboxView: React.FC<InboxViewProps> = ({
           <div className="caption muted">
             AI Agent 通过 <span className="code-text">hopper draft</span> 或 MCP 推送的草稿与新配方提案均在此交接。
           </div>
+          {pendingVisible.length > 0 && (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, paddingTop: 4 }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, cursor: "pointer", color: "var(--text-secondary)" }}>
+                <input
+                  type="checkbox"
+                  checked={validChecked.length > 0 && validChecked.length === pendingVisible.length}
+                  onChange={toggleSelectAllPending}
+                />
+                <span>
+                  {validChecked.length > 0
+                    ? `已选 ${validChecked.length} / ${pendingVisible.length}`
+                    : `全选待审 (${pendingVisible.length})`}
+                </span>
+              </label>
+              {validChecked.length > 0 && (
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <button
+                    className="btn primary sm"
+                    disabled={busy}
+                    onClick={handleBatchApprove}
+                  >
+                    <Play size={11} />
+                    批量放行 ({validChecked.length})
+                  </button>
+                  <button
+                    className="btn ghost sm"
+                    disabled={busy}
+                    onClick={handleBatchDismiss}
+                    title="批量归档所选"
+                  >
+                    <Archive size={12} />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="split-list-body">
           {visibleItems.map((it) => {
             const st = STATUS_LABELS[it.status] || { label: it.status, tone: "" };
             const isAgent = it.from.startsWith("agent");
+            const isPending = it.status === "pending";
+            const isChecked = validChecked.includes(it.id);
             return (
-              <button
+              <div
                 key={it.id}
                 className={`list-row ${selected?.id === it.id ? "active" : ""}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => setSelectedID(it.id)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") setSelectedID(it.id);
+                }}
               >
                 <div className="list-row-title">
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {it.title}
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0, overflow: "hidden" }}>
+                    {isPending && (
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => toggleChecked(it.id)}
+                        aria-label={`选择 ${it.title}`}
+                      />
+                    )}
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {it.title}
+                    </span>
                   </span>
                   <span className={`tag ${st.tone}`}>{st.label}</span>
                 </div>
@@ -198,7 +313,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
                   {it.recipe_id && <span className="code-text">· {it.recipe_id}</span>}
                   {it.kind === "recipe_proposal" && <span className="tag">新工作流</span>}
                 </div>
-              </button>
+              </div>
             );
           })}
           {visibleItems.length === 0 && (

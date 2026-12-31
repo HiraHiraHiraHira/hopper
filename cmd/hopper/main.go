@@ -76,7 +76,7 @@ func usage() {
 
 Usage:
   hopper status [--json]
-  hopper init [--force]
+  hopper init [--force] [--discover] [--no-discover]
   hopper recipes list [--json]
   hopper recipes show <id> [--json]
   hopper recipes register --workflow <file.json> [--schema <schema.json>] [--id <id>] [--name <name>] [--propose] [--json]
@@ -119,20 +119,37 @@ func main() {
 	case "init":
 		fs := flag.NewFlagSet("init", flag.ExitOnError)
 		force := fs.Bool("force", false, "Overwrite existing config.json")
+		discover := fs.Bool("discover", false, "Auto-discover ComfyUI & model paths and merge into existing config.json")
+		noDiscover := fs.Bool("no-discover", false, "Skip auto-discovery on first init")
 		_ = fs.Parse(args)
 		p := config.ConfigPath()
-		if !*force {
-			if _, err := os.Stat(p); err == nil {
-				fmt.Printf("Config already exists: %s (use --force to reset)\n", p)
-				return
+		_, existsErr := os.Stat(p)
+		if existsErr == nil && !*force && !*discover {
+			fmt.Printf("Config already exists: %s (use --discover to merge detected paths, or --force to reset)\n", p)
+			return
+		}
+		var target config.Config
+		if *force || existsErr != nil {
+			target = config.Default()
+		} else {
+			target = cfg
+		}
+		if !*noDiscover {
+			disc := config.DiscoverEnvironment()
+			var added int
+			target, added = config.ApplyDiscovery(target, disc)
+			for _, note := range disc.Notes {
+				fmt.Println(" ", note)
+			}
+			if added > 0 {
+				fmt.Printf("Auto-discovered and merged %d local path(s).\n", added)
 			}
 		}
-		def := config.Default()
-		if err := config.Save(def); err != nil {
+		if err := config.Save(target); err != nil {
 			fmt.Fprintf(os.Stderr, "failed to save config: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Printf("Initialized Hopper workspace at %s\n", p)
+		fmt.Printf("Saved Hopper workspace config at %s\n", p)
 
 	case "status":
 		fs := flag.NewFlagSet("status", flag.ExitOnError)

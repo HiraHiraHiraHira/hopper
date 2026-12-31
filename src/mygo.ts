@@ -50,6 +50,16 @@ export interface Config {
   theme: string;
 }
 
+export interface DiscoveryResult {
+  comfy_url: string;
+  comfy_online: boolean;
+  comfy_dirs: string[];
+  model_roots: ModelRoot[];
+  gallery_roots: GalleryRoot[];
+  polish_endpoints: string[];
+  notes: string[];
+}
+
 export interface DiskInfo {
   drive: string;
   total_gib: number;
@@ -337,12 +347,21 @@ export interface TelemetrySnapshot {
 export const HopperService = {
   addProjectAsset: bind<[string, Asset], Asset>("HopperService.AddProjectAsset", (slug: string, a: Asset) => [slug, a]),
   allowSessionFiles: bind<[string[]], void>("HopperService.AllowSessionFiles", (paths: string[]) => [paths]),
+  /**
+   * ApproveInboxBatch sequentially approves multiple pending inbox items into the single-GPU FIFO queue
+   * or adopts recipe proposals safely.
+   */
+  approveInboxBatch: bind<[string[]], Record<string, unknown>>("HopperService.ApproveInboxBatch", (ids: string[]) => [ids]),
   /** ApproveInboxItem executes a draft in the GPU queue or installs a proposed workflow recipe. */
   approveInboxItem: bind<[string], Record<string, unknown>>("HopperService.ApproveInboxItem", (id: string) => [id]),
+  /** AutoDetectEnvironment probes local ComfyUI, extra_model_paths.yaml, and local LLM endpoints. */
+  autoDetectEnvironment: bind<[], DiscoveryResult>("HopperService.AutoDetectEnvironment", () => []),
   cancelJob: bind<[string], boolean>("HopperService.CancelJob", (jobID: string) => [jobID]),
   createProject: bind<[string, string, string], Project>("HopperService.CreateProject", (slug: string, name: string, desc: string) => [slug, name, desc]),
   deleteInboxItem: bind<[string], void>("HopperService.DeleteInboxItem", (id: string) => [id]),
   deleteUserRecipe: bind<[string], void>("HopperService.DeleteUserRecipe", (id: string) => [id]),
+  /** DismissInboxBatch archives multiple inbox items at once. */
+  dismissInboxBatch: bind<[string[]], number>("HopperService.DismissInboxBatch", (ids: string[]) => [ids]),
   dismissInboxItem: bind<[string], Item>("HopperService.DismissInboxItem", (id: string) => [id]),
   enqueueRecipe: bind<[string, Record<string, unknown>, string, string, string, string], JobItem>("HopperService.EnqueueRecipe", (recipeID: string, params: Record<string, unknown>, projectSlug: string, sourceAssetID: string, inboxItemID: string, title: string) => [recipeID, params, projectSlug, sourceAssetID, inboxItemID, title]),
   enqueueRunner: bind<[string, Record<string, unknown>, string, string, string], JobItem>("HopperService.EnqueueRunner", (runnerID: string, params: Record<string, unknown>, projectSlug: string, sourceAssetID: string, title: string) => [runnerID, params, projectSlug, sourceAssetID, title]),

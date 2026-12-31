@@ -138,6 +138,11 @@ func (s *HopperService) SaveConfig(next config.Config) (config.Config, error) {
 	return reloaded, nil
 }
 
+// AutoDetectEnvironment probes local ComfyUI, extra_model_paths.yaml, and local LLM endpoints.
+func (s *HopperService) AutoDetectEnvironment() config.DiscoveryResult {
+	return config.DiscoverEnvironment()
+}
+
 // --- Telemetry & Services ---
 
 func (s *HopperService) collectSnapshot() gpu.TelemetrySnapshot {
@@ -334,6 +339,44 @@ func (s *HopperService) ApproveInboxItem(id string) (map[string]any, error) {
 
 func (s *HopperService) DismissInboxItem(id string) (inbox.Item, error) {
 	return s.inboxStore.SetStatus(id, "dismissed", "", nil, "")
+}
+
+// ApproveInboxBatch sequentially approves multiple pending inbox items into the single-GPU FIFO queue
+// or adopts recipe proposals safely.
+func (s *HopperService) ApproveInboxBatch(ids []string) map[string]any {
+	approved := 0
+	var errs []string
+	for _, id := range ids {
+		it, err := s.inboxStore.Get(id)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", id, err))
+			continue
+		}
+		if it.Status != "pending" {
+			continue
+		}
+		if _, err := s.ApproveInboxItem(id); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", it.Title, err))
+			continue
+		}
+		approved++
+	}
+	return map[string]any{
+		"approved": approved,
+		"failed":   len(errs),
+		"errors":   errs,
+	}
+}
+
+// DismissInboxBatch archives multiple inbox items at once.
+func (s *HopperService) DismissInboxBatch(ids []string) int {
+	count := 0
+	for _, id := range ids {
+		if _, err := s.inboxStore.SetStatus(id, "dismissed", "", nil, ""); err == nil {
+			count++
+		}
+	}
+	return count
 }
 
 func (s *HopperService) DeleteInboxItem(id string) error {

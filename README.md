@@ -22,7 +22,9 @@
 
 ---
 
-## Architecture
+## Architecture & Roadmap
+
+See [`docs/CONSENSUS_AND_ROADMAP.md`](docs/CONSENSUS_AND_ROADMAP.md) for the full architectural consensus, v1 baseline, and v0.2/v0.3 roadmap.
 
 ```
 ~/.hopper/config.json   (machine-specific paths, never in Git)
