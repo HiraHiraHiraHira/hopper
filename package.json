@@ -1,7 +1,7 @@
 {
   "name": "hopper",
   "private": true,
-  "version": "0.1.3",
+  "version": "0.1.4",
   "type": "module",
   "description": "Local-first creative studio & agent-native workflow queue for ComfyUI and pluggable local runners.",
   "scripts": {
