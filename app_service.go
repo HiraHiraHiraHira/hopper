@@ -269,14 +269,15 @@ func (s *HopperService) EnqueueRecipe(recipeID string, params map[string]any, pr
 	return item
 }
 
-func (s *HopperService) EnqueueRunner(runnerID string, params map[string]any, projectSlug, title string) gpu.JobItem {
+func (s *HopperService) EnqueueRunner(runnerID string, params map[string]any, projectSlug, sourceAssetID, title string) gpu.JobItem {
 	item, _ := s.queue.Enqueue(gpu.JobRequest{
-		Kind:        "runner",
-		RunnerID:    runnerID,
-		Title:       title,
-		Params:      params,
-		ProjectSlug: projectSlug,
-		CreatedBy:   "human",
+		Kind:          "runner",
+		RunnerID:      runnerID,
+		Title:         title,
+		Params:        params,
+		ProjectSlug:   projectSlug,
+		SourceAssetID: sourceAssetID,
+		CreatedBy:     "human",
 	})
 	return item
 }
@@ -556,9 +557,13 @@ func (s *HopperService) AllowSessionFiles(paths []string) {
 }
 
 func (s *HopperService) PickMediaFile(kind string) (string, error) {
-	filter := "Media Files|*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.wav;*.mp3|All Files|*.*"
+	filter := "Media Files|*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.webm;*.mov;*.wav;*.mp3;*.flac;*.glb|All Files|*.*"
 	if kind == "image" {
 		filter = "Images|*.png;*.jpg;*.jpeg;*.webp|All Files|*.*"
+	} else if kind == "video" {
+		filter = "Videos|*.mp4;*.webm;*.mov;*.mkv|All Files|*.*"
+	} else if kind == "audio" {
+		filter = "Audio|*.wav;*.mp3;*.flac;*.ogg;*.m4a|All Files|*.*"
 	} else if kind == "json" {
 		filter = "ComfyUI Workflow JSON|*.json|All Files|*.*"
 	}

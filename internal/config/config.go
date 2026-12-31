@@ -49,11 +49,18 @@ type RunnerSpec struct {
 
 // RunnerField defines a typed parameter for an external runner.
 type RunnerField struct {
-	Key     string   `json:"key"`
-	Label   string   `json:"label"`
-	Type    string   `json:"type"` // "string" | "textarea" | "number" | "integer" | "select" | "image" | "file" | "boolean"
-	Default any      `json:"default,omitempty"`
-	Options []string `json:"options,omitempty"`
+	Key         string   `json:"key"`
+	Label       string   `json:"label"`
+	Type        string   `json:"type"` // "string" | "text" | "textarea" | "number" | "integer" | "slider" | "select" | "image" | "video" | "audio" | "file" | "boolean"
+	Default     any      `json:"default,omitempty"`
+	Min         *float64 `json:"min,omitempty"`
+	Max         *float64 `json:"max,omitempty"`
+	Step        *float64 `json:"step,omitempty"`
+	Options     []string `json:"options,omitempty"`
+	Required    bool     `json:"required,omitempty"`
+	Advanced    bool     `json:"advanced,omitempty"`
+	Placeholder string   `json:"placeholder,omitempty"`
+	Description string   `json:"description,omitempty"`
 }
 
 // ShortcutSpec defines a quick external app or folder launcher in the sidebar footer.
@@ -109,7 +116,7 @@ func ConfigPath() string {
 func Default() Config {
 	root := HomeDir()
 	return Config{
-		Version:         "0.1.0",
+		Version:         "0.1.2",
 		ComfyURL:        "http://127.0.0.1:8188",
 		ComfyAutoStart:  true,
 		ComfyServiceKey: "comfyui",

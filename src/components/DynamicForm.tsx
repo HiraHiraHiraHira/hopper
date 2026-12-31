@@ -2,7 +2,10 @@ import React, { useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
+  File as FileIcon,
+  Film,
   Image as ImageIcon,
+  Music,
   Plus,
   Sparkles,
   Trash2,
@@ -219,6 +222,77 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
               </div>
               <div className="caption muted code-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {imgPath || "支持 PNG / JPG / WebP"}
+              </div>
+            </div>
+            <Upload size={15} color="var(--text-tertiary)" />
+          </div>
+        </div>
+      );
+    }
+
+    if (f.type === "video" || f.type === "audio" || f.type === "file") {
+      const mediaPath = String(val ?? "");
+      const pickKind = f.type === "file" ? "all" : f.type;
+      const hint =
+        f.type === "video"
+          ? "支持 MP4 / WebM / MOV / MKV"
+          : f.type === "audio"
+          ? "支持 WAV / MP3 / FLAC / OGG"
+          : "选择本地文件";
+      return (
+        <div key={f.key}>
+          <div className="field-label">
+            <span>
+              {f.label}
+              {f.required ? " *" : ""}
+            </span>
+            {mediaPath && (
+              <button
+                type="button"
+                className="btn ghost sm"
+                onClick={() => setField(f.key, "")}
+              >
+                清除
+              </button>
+            )}
+          </div>
+          <div
+            className="image-drop-box"
+            role="button"
+            tabIndex={0}
+            onClick={async () => {
+              try {
+                const picked = await HopperService.pickMediaFile(pickKind);
+                if (picked) setField(f.key, picked);
+              } catch {
+                // user cancelled
+              }
+            }}
+            onKeyDown={async (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                const picked = await HopperService.pickMediaFile(pickKind);
+                if (picked) setField(f.key, picked);
+              }
+            }}
+          >
+            <div
+              className="image-drop-thumb"
+              style={{ display: "flex", alignItems: "center", justifyContent: "center" }}
+            >
+              {f.type === "video" ? (
+                <Film size={20} color="var(--text-tertiary)" />
+              ) : f.type === "audio" ? (
+                <Music size={20} color="var(--text-tertiary)" />
+              ) : (
+                <FileIcon size={20} color="var(--text-tertiary)" />
+              )}
+            </div>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: 13, fontWeight: 500, color: "var(--text-primary)" }}>
+                {mediaPath ? mediaPath.split(/[\\/]/).pop() : `点击选择${f.type === "video" ? "视频" : f.type === "audio" ? "音频" : "文件"}`}
+              </div>
+              <div className="caption muted code-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {mediaPath || hint}
               </div>
             </div>
             <Upload size={15} color="var(--text-tertiary)" />

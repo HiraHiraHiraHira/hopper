@@ -163,9 +163,16 @@ export const App: React.FC = () => {
     const offDrop = events.fileDrop.on((payload) => {
       const first = payload.paths?.[0];
       if (!first) return;
+      const base = first.split(/[\\/]/).pop() || first;
       if (/\.(png|jpg|jpeg|webp)$/i.test(first)) {
         setStudioValues((prev) => ({ ...prev, input_image: first }));
-        notify(`已接收拖入图片：${first.split(/[\\/]/).pop()}`);
+        notify(`已接收拖入图片：${base}`);
+      } else if (/\.(mp4|webm|mov|mkv)$/i.test(first)) {
+        setStudioValues((prev) => ({ ...prev, input_video: first }));
+        notify(`已接收拖入视频：${base}`);
+      } else if (/\.(wav|mp3|flac|ogg|m4a)$/i.test(first)) {
+        setStudioValues((prev) => ({ ...prev, ref_audio: first }));
+        notify(`已接收拖入音频：${base}`);
       }
     });
     return () => {
@@ -244,7 +251,7 @@ export const App: React.FC = () => {
           <div className="sidebar-brand">
             <HopperLogo size={20} />
             <span className="brand-wordmark">Hopper</span>
-            <span className="brand-version num">v0.1</span>
+            <span className="brand-version num">v0.1.2</span>
           </div>
 
           <nav className="sidebar-nav">
@@ -444,6 +451,22 @@ export const App: React.FC = () => {
               selectedRecipeID={studioRecipeID}
               onSelectRecipe={(id) => {
                 setStudioRecipeID(id);
+                const target = recipes.find((r) => r.schema.id === id);
+                if (target) {
+                  const keepKeys = new Set(["prompt", "input_image", "input_video"]);
+                  const allowed = new Set((target.schema.fields || []).map((f) => f.key));
+                  setStudioValues((prev) => {
+                    const next: Record<string, unknown> = {};
+                    for (const k of keepKeys) {
+                      if (allowed.has(k) && prev[k] !== undefined && prev[k] !== "") {
+                        next[k] = prev[k];
+                      }
+                    }
+                    return next;
+                  });
+                } else {
+                  setStudioValues({});
+                }
               }}
               values={studioValues}
               onChangeValues={setStudioValues}

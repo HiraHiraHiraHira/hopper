@@ -16,13 +16,22 @@ try {
     }
 
     Write-Host "[2/4] Building hopper.exe (CLI + MCP stdio)..." -ForegroundColor Cyan
-    go build -o (Join-Path $RepoRoot "hopper.exe") ./cmd/hopper
+    $cliOut = Join-Path $RepoRoot "hopper.exe"
+    $cliTmp = Join-Path $RepoRoot "hopper.new.exe"
+    go build -o $cliTmp ./cmd/hopper
     if ($LASTEXITCODE -ne 0) { throw "go build failed" }
+    try {
+        Move-Item -Force $cliTmp $cliOut -ErrorAction Stop
+    } catch {
+        # On Windows, a running MCP child process locks overwrite but allows rename
+        $cliOld = Join-Path $RepoRoot "hopper.prev.exe"
+        if (Test-Path $cliOld) { Remove-Item -Force $cliOld -ErrorAction SilentlyContinue }
+        Move-Item -Force $cliOut $cliOld -ErrorAction Stop
+        Move-Item -Force $cliTmp $cliOut -ErrorAction Stop
+    }
 
     if (-not $SkipDesktop) {
-        Write-Host "[3/4] Typechecking & building Hopper.exe desktop app..." -ForegroundColor Cyan
-        bunx tsc --noEmit
-        if ($LASTEXITCODE -ne 0) { throw "tsc failed" }
+        Write-Host "[3/4] Generating bindings, typechecking & building Hopper.exe desktop app..." -ForegroundColor Cyan
         mygo build -skip-installer
         if ($LASTEXITCODE -ne 0) { throw "mygo build failed" }
     }

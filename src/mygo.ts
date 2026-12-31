@@ -235,7 +235,14 @@ export interface RunnerField {
   label: string;
   type: string;
   default?: unknown;
+  min?: number;
+  max?: number;
+  step?: number;
   options?: string[];
+  required?: boolean;
+  advanced?: boolean;
+  placeholder?: string;
+  description?: string;
 }
 
 export interface RunnerSpec {
@@ -338,7 +345,7 @@ export const HopperService = {
   deleteUserRecipe: bind<[string], void>("HopperService.DeleteUserRecipe", (id: string) => [id]),
   dismissInboxItem: bind<[string], Item>("HopperService.DismissInboxItem", (id: string) => [id]),
   enqueueRecipe: bind<[string, Record<string, unknown>, string, string, string, string], JobItem>("HopperService.EnqueueRecipe", (recipeID: string, params: Record<string, unknown>, projectSlug: string, sourceAssetID: string, inboxItemID: string, title: string) => [recipeID, params, projectSlug, sourceAssetID, inboxItemID, title]),
-  enqueueRunner: bind<[string, Record<string, unknown>, string, string], JobItem>("HopperService.EnqueueRunner", (runnerID: string, params: Record<string, unknown>, projectSlug: string, title: string) => [runnerID, params, projectSlug, title]),
+  enqueueRunner: bind<[string, Record<string, unknown>, string, string, string], JobItem>("HopperService.EnqueueRunner", (runnerID: string, params: Record<string, unknown>, projectSlug: string, sourceAssetID: string, title: string) => [runnerID, params, projectSlug, sourceAssetID, title]),
   getAssetLineage: bind<[string, string], LineageInfo>("HopperService.GetAssetLineage", (slug: string, assetID: string) => [slug, assetID]),
   getCatalog: bind<[boolean], CatalogSnapshot>("HopperService.GetCatalog", (force: boolean) => [force]),
   getConfig: bind<[], Config>("HopperService.GetConfig", () => []),

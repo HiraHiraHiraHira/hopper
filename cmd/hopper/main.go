@@ -22,7 +22,7 @@ import (
 	"hopper/recipes"
 )
 
-const version = "0.1.1"
+const version = "0.1.2"
 
 func loadAllRecipes(cfg config.Config) ([]workflow.Recipe, error) {
 	builtin, _ := recipes.LoadBuiltin()

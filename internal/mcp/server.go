@@ -97,7 +97,7 @@ func (e *Engine) Handle(req rpcRequest) rpcResponse {
 				},
 				"serverInfo": map[string]any{
 					"name":    "hopper",
-					"version": "0.1.1",
+					"version": "0.1.2",
 				},
 			},
 		}

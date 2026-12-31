@@ -2,8 +2,11 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   BookmarkPlus,
+  Box,
+  ExternalLink,
   FolderOpen,
   Image as ImageIcon,
+  Music,
   Play,
   Square,
   Terminal,
@@ -53,14 +56,26 @@ function runnerToSchema(r: RunnerSpec): Schema {
     id: r.id,
     name: r.name,
     category: r.category,
-    media_kind: r.category === "audio" ? "audio" : "image",
+    media_kind:
+      r.category === "audio"
+        ? "audio"
+        : r.category === "video"
+        ? "video"
+        : "image",
     description: r.description,
     fields: (r.fields || []).map((f) => ({
       key: f.key,
       label: f.label,
       type: f.type,
       default: f.default,
+      min: f.min,
+      max: f.max,
+      step: f.step,
       options: f.options,
+      required: f.required,
+      advanced: f.advanced,
+      placeholder: f.placeholder,
+      description: f.description,
     })),
   };
 }
@@ -118,10 +133,20 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
   const handleRun = async () => {
     if (mode === "runner" && activeRunner) {
+      for (const f of activeRunner.fields || []) {
+        if (f.required) {
+          const v = runnerValues[f.key] ?? f.default;
+          if (!v || String(v).trim() === "") {
+            onNotify(`请先填写必填项：${f.label}`);
+            return;
+          }
+        }
+      }
       await HopperService.enqueueRunner(
         activeRunner.id,
         runnerValues,
         activeProjectSlug,
+        sourceAssetID,
         activeRunner.name
       );
       onNotify(`已入队外部引擎：${activeRunner.name}`);
@@ -180,6 +205,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const latestDone = queue.history.find((h) => h.status === "done" && h.outputs && h.outputs.length > 0);
   const stagePath = latestDone?.outputs?.[0] || "";
   const stageIsVideo = /\.(mp4|webm|mov|mkv)$/i.test(stagePath);
+  const stageIsAudio = /\.(mp3|wav|flac|ogg|m4a|opus)$/i.test(stagePath);
+  const stageIs3D = /\.(glb|gltf|obj|stl|ply)$/i.test(stagePath);
+  const stageIsImage = Boolean(stagePath) && !stageIsVideo && !stageIsAudio && !stageIs3D;
 
   return (
     <div className="studio-shell">
@@ -229,7 +257,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     style={{ padding: "8px 10px" }}
                     onClick={() => {
                       setMode("runner");
-                      setSelectedRunnerID(rn.id);
+                      if (rn.id !== selectedRunnerID) {
+                        setSelectedRunnerID(rn.id);
+                        setRunnerValues({});
+                      }
                     }}
                   >
                     <div className="list-row-title" style={{ fontSize: 12.5 }}>
@@ -338,6 +369,25 @@ export const StudioView: React.FC<StudioViewProps> = ({
               <h2 style={{ fontSize: 16, fontWeight: 600 }}>{activeRunner.name}</h2>
               {activeRunner.description && <div className="caption" style={{ marginTop: 4 }}>{activeRunner.description}</div>}
             </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <select
+                className="select"
+                value={activeProjectSlug}
+                onChange={(e) => onSelectProject(e.target.value)}
+              >
+                <option value="">归档至默认输出目录（不绑定项目）</option>
+                {projects.map((p) => (
+                  <option key={p.slug} value={p.slug}>
+                    项目：{p.name} ({p.slug})
+                  </option>
+                ))}
+              </select>
+              {sourceAssetID && (
+                <button className="btn sm" onClick={onClearSourceAsset} title="清除血缘源头关联">
+                  源头：{sourceAssetID.slice(-6)} ×
+                </button>
+              )}
+            </div>
             <DynamicForm
               schema={runnerToSchema(activeRunner)}
               values={runnerValues}
@@ -346,10 +396,22 @@ export const StudioView: React.FC<StudioViewProps> = ({
               fileURL={fileURL}
               onNotify={onNotify}
             />
-            <button className="btn primary" style={{ height: 38 }} onClick={handleRun}>
-              <Play size={14} />
-              运行外部引擎
-            </button>
+            <div style={{ paddingTop: 8, display: "flex", gap: 8 }}>
+              <button className="btn primary" style={{ flex: 1, height: 38 }} onClick={handleRun}>
+                <Play size={14} />
+                运行外部引擎
+              </button>
+              {running && (
+                <button
+                  className="btn danger"
+                  style={{ height: 38 }}
+                  onClick={() => HopperService.cancelJob(running.id)}
+                >
+                  <Square size={13} />
+                  中断
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <div className="empty-state">未加载配方</div>
@@ -399,6 +461,31 @@ export const StudioView: React.FC<StudioViewProps> = ({
           ) : stagePath ? (
             stageIsVideo ? (
               <video src={fileURL(stagePath)} controls loop />
+            ) : stageIsAudio ? (
+              <div className="empty-state" style={{ gap: 14 }}>
+                <Music size={34} color="var(--accent-text)" />
+                <div style={{ fontSize: 13.5, fontWeight: 550, color: "var(--text-primary)" }}>
+                  {stagePath.split(/[\\/]/).pop()}
+                </div>
+                <audio src={fileURL(stagePath)} controls style={{ width: "min(360px, 88%)" }} />
+              </div>
+            ) : stageIs3D ? (
+              <div className="empty-state" style={{ gap: 12 }}>
+                <Box size={34} color="var(--accent-text)" />
+                <div style={{ fontSize: 13.5, fontWeight: 550, color: "var(--text-primary)" }}>
+                  3D 网格已生成：{stagePath.split(/[\\/]/).pop()}
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button className="btn primary sm" onClick={() => HopperService.openPath(stagePath)}>
+                    <ExternalLink size={12} />
+                    用系统 3D 查看器打开
+                  </button>
+                  <button className="btn sm" onClick={() => HopperService.revealInExplorer(stagePath)}>
+                    <FolderOpen size={12} />
+                    定位文件
+                  </button>
+                </div>
+              </div>
             ) : (
               <img
                 src={fileURL(stagePath)}
@@ -416,7 +503,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 准备就绪
               </div>
               <div className="caption muted" style={{ maxWidth: 280 }}>
-                运行任意 ComfyUI 配方后，此处将通过 WebSocket 实时显示采样步数与中间预览帧。
+                运行任意 ComfyUI 配方或外部引擎后，此处将实时显示采样步数、预览帧或成片。
               </div>
             </div>
           )}
@@ -428,7 +515,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
               {stagePath.split(/[\\/]/).pop()}
             </span>
             <div style={{ display: "flex", gap: 6 }}>
-              {!stageIsVideo && (
+              {stageIsImage && (
                 <>
                   <button
                     className="btn sm"
@@ -450,6 +537,19 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     <ArrowRight size={12} />
                     改图
                   </button>
+                  {runners.some((r) => r.id === "seedvr2-7b") && (
+                    <button
+                      className="btn sm"
+                      onClick={() => {
+                        setMode("runner");
+                        setSelectedRunnerID("seedvr2-7b");
+                        setRunnerValues({ input_image: stagePath });
+                      }}
+                    >
+                      <ArrowRight size={12} />
+                      SeedVR2
+                    </button>
+                  )}
                 </>
               )}
               <button
