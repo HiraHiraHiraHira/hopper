@@ -398,18 +398,30 @@ func StartService(cfg config.Config, key string, exclusive bool) error {
 	return cmd.Start()
 }
 
+// ReleaseVRAMLocked waits for any active Hopper GPU execution across GUI/CLI/MCP
+// before unloading ComfyUI and stopping heavy GPU services, preventing mid-run kills.
+func ReleaseVRAMLocked(ctx context.Context, cfg config.Config, excludeKey string) (Status, error) {
+	unlock, err := AcquireGPULock(ctx)
+	if err != nil {
+		return Status{OK: false, Error: err.Error()}, err
+	}
+	defer unlock()
+	return ReleaseVRAM(cfg, excludeKey)
+}
+
 // --- Single-GPU FIFO Queue ---
 
 type JobRequest struct {
-	Kind          string         `json:"kind"` // "recipe" | "runner"
-	RecipeID      string         `json:"recipe_id,omitempty"`
-	RunnerID      string         `json:"runner_id,omitempty"`
-	Title         string         `json:"title,omitempty"`
-	Params        map[string]any `json:"params"`
-	ProjectSlug   string         `json:"project_slug,omitempty"`
-	SourceAssetID string         `json:"source_asset_id,omitempty"`
-	InboxItemID   string         `json:"inbox_item_id,omitempty"`
-	CreatedBy     string         `json:"created_by,omitempty"`
+	Kind             string         `json:"kind"` // "recipe" | "runner"
+	RecipeID         string         `json:"recipe_id,omitempty"`
+	RunnerID         string         `json:"runner_id,omitempty"`
+	Title            string         `json:"title,omitempty"`
+	Params           map[string]any `json:"params"`
+	ProjectSlug      string         `json:"project_slug,omitempty"`
+	SourceAssetID    string         `json:"source_asset_id,omitempty"`
+	InboxItemID      string         `json:"inbox_item_id,omitempty"`
+	CreatedBy        string         `json:"created_by,omitempty"`
+	ReleaseVRAMAfter bool           `json:"release_vram_after,omitempty"`
 }
 
 type JobItem struct {
@@ -640,6 +652,25 @@ func (q *Queue) executeTask(ctx context.Context, task *queuedTask) {
 		_, _ = q.inboxStore.SetStatus(task.req.InboxItemID, "running", task.item.ID, nil, "")
 	}
 
+	q.updateRunning(task, "等待跨进程 GPU 独占锁...", 4, 0, 0, "")
+	unlockGPU, lockErr := AcquireGPULock(ctx)
+	if lockErr != nil {
+		task.item.ElapsedSec = float64(int(time.Since(t0).Seconds()*100)) / 100.0
+		if ctx.Err() == context.Canceled {
+			task.item.Status = "canceled"
+			task.item.Stage = "已手动中断"
+		} else {
+			task.item.Status = "error"
+			task.item.Stage = "GPU 锁获取失败"
+			task.item.Error = lockErr.Error()
+		}
+		if task.req.InboxItemID != "" && q.inboxStore != nil {
+			_, _ = q.inboxStore.SetStatus(task.req.InboxItemID, "pending", task.item.ID, nil, task.item.Error)
+		}
+		return
+	}
+	defer unlockGPU()
+
 	var outputs []string
 	var resolved map[string]any
 	var seed int64
@@ -647,8 +678,14 @@ func (q *Queue) executeTask(ctx context.Context, task *queuedTask) {
 
 	if task.req.Kind == "runner" {
 		outputs, runErr = q.runExternalRunner(ctx, cfg, task)
+		resolved = task.req.Params
 	} else {
 		outputs, resolved, seed, runErr = q.runComfyRecipe(ctx, cfg, task)
+	}
+
+	if task.req.ReleaseVRAMAfter {
+		q.updateRunning(task, "释放显存中...", 98, 0, 0, "")
+		_, _ = ReleaseVRAM(cfg, "")
 	}
 
 	task.item.ElapsedSec = float64(int(time.Since(t0).Seconds()*100)) / 100.0
@@ -677,12 +714,16 @@ func (q *Queue) executeTask(ctx context.Context, task *queuedTask) {
 
 	// Record lineage into Project store automatically
 	if task.req.ProjectSlug != "" && q.projectStore != nil {
+		sourceID := task.req.RecipeID
+		if sourceID == "" {
+			sourceID = task.req.RunnerID
+		}
 		for _, outPath := range outputs {
 			_, _ = q.projectStore.AddAsset(task.req.ProjectSlug, project.Asset{
 				Path:          outPath,
 				Title:         task.item.Title,
 				Stage:         "draft",
-				RecipeID:      task.req.RecipeID,
+				RecipeID:      sourceID,
 				Params:        resolved,
 				Seed:          seed,
 				SourceAssetID: task.req.SourceAssetID,
@@ -761,10 +802,10 @@ func (q *Queue) runComfyRecipe(ctx context.Context, cfg config.Config, task *que
 		}
 	}
 
-	// Upload any local image fields to ComfyUI /upload/image
+	// Upload any local image/video/audio fields to ComfyUI /upload/image
 	uploaded := make(map[string]string)
 	for _, f := range rec.Schema.Fields {
-		if f.Type != "image" {
+		if f.Type != "image" && f.Type != "video" && f.Type != "audio" {
 			continue
 		}
 		rawVal, ok := task.req.Params[f.Key]

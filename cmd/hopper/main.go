@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"hopper/internal/catalog"
 	"hopper/internal/comfy"
@@ -20,7 +22,7 @@ import (
 	"hopper/recipes"
 )
 
-const version = "0.1.0"
+const version = "0.1.1"
 
 func loadAllRecipes(cfg config.Config) ([]workflow.Recipe, error) {
 	builtin, _ := recipes.LoadBuiltin()
@@ -80,7 +82,10 @@ Usage:
   hopper recipes register --workflow <file.json> [--schema <schema.json>] [--id <id>] [--name <name>] [--propose] [--json]
   hopper draft push --recipe <id> --title <title> [--param k=v ...] [--project <slug>] [--note <text>] [--from <sender>] [--json]
   hopper inbox list [--status all|pending|done] [--json]
-  hopper run <recipe-id> [--param k=v ...] [--project <slug>] [--source-asset <id>] [--json]
+  hopper run <recipe-id> [--param k=v ...] [--project <slug>] [--source-asset <id>] [--release-vram] [--json]
+  hopper runner list [--json]
+  hopper runner run <runner-id> [--param k=v ...] [--project <slug>] [--source-asset <id>] [--json]
+  hopper vram release [--keep <service-key>] [--force] [--json]
   hopper projects list [--json]
   hopper projects create <slug> [--name <name>] [--desc <text>] [--json]
   hopper projects assets <slug> [--json]
@@ -174,6 +179,12 @@ func main() {
 
 	case "run":
 		handleRun(cfg, inboxStore, projStore, args)
+
+	case "runner", "runners":
+		handleRunner(cfg, inboxStore, projStore, args)
+
+	case "vram":
+		handleVRAM(cfg, args)
 
 	case "mcp":
 		q := gpu.NewQueue(
@@ -504,13 +515,14 @@ func handleLoras(cfg config.Config, args []string) {
 
 func handleRun(cfg config.Config, inboxStore *inbox.Store, projStore *project.Store, args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: hopper run <recipe-id> [--param k=v ...] [--project slug] [--json]")
+		fmt.Fprintln(os.Stderr, "usage: hopper run <recipe-id> [--param k=v ...] [--project slug] [--source-asset id] [--release-vram] [--json]")
 		os.Exit(2)
 	}
 	recipeID := args[0]
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	projectSlug := fs.String("project", "", "Target project slug for lineage")
 	sourceAsset := fs.String("source-asset", "", "Source asset ID for lineage")
+	releaseVRAM := fs.Bool("release-vram", false, "Release ComfyUI VRAM immediately after job finishes")
 	asJSON := fs.Bool("json", false, "Output JSON")
 	var params paramList
 	fs.Var(&params, "param", "Recipe parameter key=value (repeatable)")
@@ -531,13 +543,14 @@ func handleRun(cfg config.Config, inboxStore *inbox.Store, projStore *project.St
 		},
 	)
 	_, doneCh := q.Enqueue(gpu.JobRequest{
-		Kind:          "recipe",
-		RecipeID:      recipeID,
-		Title:         recipeID,
-		Params:        parseParamFlags(params),
-		ProjectSlug:   *projectSlug,
-		SourceAssetID: *sourceAsset,
-		CreatedBy:     "cli",
+		Kind:             "recipe",
+		RecipeID:         recipeID,
+		Title:            recipeID,
+		Params:           parseParamFlags(params),
+		ProjectSlug:      *projectSlug,
+		SourceAssetID:    *sourceAsset,
+		CreatedBy:        "cli",
+		ReleaseVRAMAfter: *releaseVRAM,
 	})
 	res := <-doneCh
 	if !*asJSON {
@@ -554,4 +567,111 @@ func handleRun(cfg config.Config, inboxStore *inbox.Store, projStore *project.St
 			fmt.Println(" ", p)
 		}
 	}
+}
+
+func handleRunner(cfg config.Config, inboxStore *inbox.Store, projStore *project.Store, args []string) {
+	if len(args) == 0 {
+		args = []string{"list"}
+	}
+	sub := strings.ToLower(args[0])
+	rest := args[1:]
+	switch sub {
+	case "list":
+		fs := flag.NewFlagSet("runner list", flag.ExitOnError)
+		asJSON := fs.Bool("json", false, "Output JSON")
+		_ = fs.Parse(rest)
+		if *asJSON {
+			printJSON(map[string]any{"runners": cfg.Runners, "count": len(cfg.Runners)})
+			return
+		}
+		for _, rn := range cfg.Runners {
+			fmt.Printf("%-20s %-10s %s\n", rn.ID, rn.Category, rn.Name)
+		}
+	case "run":
+		if len(rest) == 0 {
+			fmt.Fprintln(os.Stderr, "usage: hopper runner run <runner-id> [--param k=v ...] [--project slug] [--source-asset id] [--json]")
+			os.Exit(2)
+		}
+		runnerID := rest[0]
+		fs := flag.NewFlagSet("runner run", flag.ExitOnError)
+		projectSlug := fs.String("project", "", "Target project slug for lineage")
+		sourceAsset := fs.String("source-asset", "", "Source asset ID for lineage")
+		asJSON := fs.Bool("json", false, "Output JSON")
+		var params paramList
+		fs.Var(&params, "param", "Runner parameter key=value (repeatable)")
+		_ = fs.Parse(rest[1:])
+
+		q := gpu.NewQueue(
+			func() config.Config { return cfg },
+			func() []workflow.Recipe { return nil },
+			inboxStore,
+			projStore,
+			func(snap gpu.QueueSnapshot) {
+				if !*asJSON && snap.Running != nil {
+					fmt.Fprintf(os.Stderr, "\r[%3d%%] %s   ", snap.Running.Percent, snap.Running.Stage)
+				}
+			},
+		)
+		_, doneCh := q.Enqueue(gpu.JobRequest{
+			Kind:          "runner",
+			RunnerID:      runnerID,
+			Title:         runnerID,
+			Params:        parseParamFlags(params),
+			ProjectSlug:   *projectSlug,
+			SourceAssetID: *sourceAsset,
+			CreatedBy:     "cli",
+		})
+		res := <-doneCh
+		if !*asJSON {
+			fmt.Fprintln(os.Stderr)
+		}
+		if *asJSON {
+			printJSON(res)
+		} else if res.Status != "done" {
+			fmt.Fprintf(os.Stderr, "Runner failed: %s\n", res.Error)
+			os.Exit(1)
+		} else {
+			fmt.Printf("Done in %.2fs:\n", res.ElapsedSec)
+			for _, p := range res.Outputs {
+				fmt.Println(" ", p)
+			}
+		}
+	default:
+		fmt.Fprintf(os.Stderr, "unknown runner subcommand: %s\n", sub)
+		os.Exit(2)
+	}
+}
+
+func handleVRAM(cfg config.Config, args []string) {
+	if len(args) > 0 && strings.ToLower(args[0]) == "release" {
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet("vram release", flag.ExitOnError)
+	keep := fs.String("keep", "", "Service key to keep running")
+	force := fs.Bool("force", false, "Skip waiting for cross-process GPU lock")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	_ = fs.Parse(args)
+
+	var st gpu.Status
+	var err error
+	if *force {
+		st, err = gpu.ReleaseVRAM(cfg, *keep)
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		st, err = gpu.ReleaseVRAMLocked(ctx, cfg, *keep)
+	}
+	if err != nil {
+		if *asJSON {
+			printJSON(map[string]any{"ok": false, "error": err.Error(), "gpu": st})
+		} else {
+			fmt.Fprintf(os.Stderr, "vram release failed: %v\n", err)
+		}
+		os.Exit(1)
+	}
+	if *asJSON {
+		printJSON(map[string]any{"ok": true, "gpu": st})
+		return
+	}
+	fmt.Printf("VRAM released: %d / %d MiB used (free %d MiB, %d°C)\n", st.UsedMiB, st.TotalMiB, st.FreeMiB, st.TempC)
 }

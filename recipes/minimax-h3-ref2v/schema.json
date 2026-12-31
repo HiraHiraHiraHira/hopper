@@ -65,16 +65,14 @@
     },
     {
       "key": "steps",
-      "label": "HyperFlow 步数",
-      "type": "select",
+      "label": "HyperFlow 步数 (4/6/8)",
+      "type": "integer",
       "node_id": "6",
       "input_key": "steps",
       "default": 6,
-      "options": [
-        "4",
-        "6",
-        "8"
-      ],
+      "min": 4,
+      "max": 8,
+      "step": 2,
       "advanced": true
     },
     {

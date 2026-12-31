@@ -41,8 +41,9 @@ type RunResult struct {
 
 // Client talks directly to ComfyUI's native HTTP & WebSocket API (zero Python middleman).
 type Client struct {
-	BaseURL string
-	HTTP    *http.Client
+	BaseURL      string
+	HTTP         *http.Client
+	DownloadHTTP *http.Client
 }
 
 func NewClient(baseURL string) *Client {
@@ -50,8 +51,9 @@ func NewClient(baseURL string) *Client {
 		baseURL = "http://127.0.0.1:8188"
 	}
 	return &Client{
-		BaseURL: strings.TrimRight(baseURL, "/"),
-		HTTP:    &http.Client{Timeout: 30 * time.Second},
+		BaseURL:      strings.TrimRight(baseURL, "/"),
+		HTTP:         &http.Client{Timeout: 60 * time.Second},
+		DownloadHTTP: &http.Client{Timeout: 5 * time.Minute},
 	}
 }
 
@@ -184,14 +186,25 @@ func (c *Client) Execute(
 
 	if wsErr == nil && wsConn != nil {
 		doneCh := make(chan error, 1)
+		stopWatch := make(chan struct{})
+		go func() {
+			select {
+			case <-ctx.Done():
+				_ = wsConn.Close()
+			case <-stopWatch:
+			}
+		}()
 		go func() {
 			doneCh <- streamWSEvents(ctx, wsConn, wsReader, queued.PromptID, nodeTypes, onProgress)
 		}()
 		select {
 		case <-ctx.Done():
+			close(stopWatch)
+			_ = wsConn.Close()
 			_ = c.Interrupt()
 			return RunResult{}, ctx.Err()
 		case streamErr := <-doneCh:
+			close(stopWatch)
 			if streamErr != nil {
 				// If WS reported an explicit execution_error, fail fast; otherwise fall back to history poll
 				if strings.HasPrefix(streamErr.Error(), "ComfyUI execution error:") {
@@ -216,11 +229,80 @@ func (c *Client) Execute(
 	}, nil
 }
 
+type historyFileItem struct {
+	Filename  string `json:"filename"`
+	Subfolder string `json:"subfolder"`
+	Type      string `json:"type"`
+}
+
+// parseHistoryOutputFiles extracts output artifacts from ComfyUI's /history/<prompt_id> JSON.
+// ComfyUI output nodes such as SaveVideo, VHS_VideoCombine, SaveAudio, and ShowText emit
+// heterogeneous keys (e.g. "animated": [true] or "text": ["..."]) alongside file arrays,
+// so each node output value must be decoded via json.RawMessage.
+func parseHistoryOutputFiles(raw []byte, promptID, mediaKind string) (found bool, files []historyFileItem, execErr error) {
+	var hist map[string]struct {
+		Status struct {
+			StatusStr string `json:"status_str"`
+			Messages  []any  `json:"messages"`
+		} `json:"status"`
+		Outputs map[string]map[string]json.RawMessage `json:"outputs"`
+	}
+	if err := json.Unmarshal(raw, &hist); err != nil {
+		return false, nil, nil
+	}
+	entry, ok := hist[promptID]
+	if !ok {
+		return false, nil, nil
+	}
+	if entry.Status.StatusStr == "error" {
+		return true, nil, fmt.Errorf("ComfyUI execution error: %v", entry.Status.Messages)
+	}
+
+	keys := []string{"images"}
+	switch mediaKind {
+	case "video":
+		keys = []string{"videos", "gifs", "images"}
+	case "audio":
+		keys = []string{"audio", "gifs", "images"}
+	}
+
+	seen := map[string]bool{}
+	for _, nodeOut := range entry.Outputs {
+		for _, k := range keys {
+			rawVal, exists := nodeOut[k]
+			if !exists || len(rawVal) == 0 {
+				continue
+			}
+			var items []historyFileItem
+			if err := json.Unmarshal(rawVal, &items); err != nil {
+				continue
+			}
+			for _, item := range items {
+				if item.Filename == "" {
+					continue
+				}
+				if mediaKind == "video" && !hasExt(item.Filename, ".mp4", ".webm", ".mov", ".mkv", ".gif") {
+					continue
+				}
+				if mediaKind == "audio" && k != "audio" && !hasExt(item.Filename, ".flac", ".wav", ".mp3", ".ogg", ".opus", ".m4a") {
+					continue
+				}
+				dedup := item.Type + "|" + item.Subfolder + "|" + item.Filename
+				if !seen[dedup] {
+					seen[dedup] = true
+					files = append(files, item)
+				}
+			}
+		}
+	}
+	return true, files, nil
+}
+
 func (c *Client) pollAndDownload(ctx context.Context, promptID, destDir, mediaKind string) ([]string, error) {
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(10 * time.Minute)
+	deadline := time.Now().Add(25 * time.Minute)
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
@@ -232,50 +314,22 @@ func (c *Client) pollAndDownload(ctx context.Context, promptID, destDir, mediaKi
 		if err == nil && resp.StatusCode == 200 {
 			raw, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
-			var hist map[string]struct {
-				Status struct {
-					StatusStr string `json:"status_str"`
-					Messages  []any  `json:"messages"`
-				} `json:"status"`
-				Outputs map[string]map[string][]struct {
-					Filename  string `json:"filename"`
-					Subfolder string `json:"subfolder"`
-					Type      string `json:"type"`
-				} `json:"outputs"`
+			found, items, execErr := parseHistoryOutputFiles(raw, promptID, mediaKind)
+			if execErr != nil {
+				return nil, execErr
 			}
-			if json.Unmarshal(raw, &hist) == nil {
-				if entry, ok := hist[promptID]; ok {
-					if entry.Status.StatusStr == "error" {
-						return nil, fmt.Errorf("ComfyUI execution error: %v", entry.Status.Messages)
+			if found {
+				saved := make([]string, 0, len(items))
+				for _, item := range items {
+					outPath, err := c.downloadViewFile(item.Filename, item.Subfolder, item.Type, destDir)
+					if err == nil && outPath != "" {
+						saved = append(saved, outPath)
 					}
-					keys := []string{"images"}
-					if mediaKind == "video" {
-						keys = []string{"videos", "gifs", "images"}
-					} else if mediaKind == "audio" {
-						keys = []string{"audio"}
-					}
-					saved := make([]string, 0, 2)
-					for _, nodeOut := range entry.Outputs {
-						for _, k := range keys {
-							for _, item := range nodeOut[k] {
-								if item.Filename == "" {
-									continue
-								}
-								if mediaKind == "video" && !hasExt(item.Filename, ".mp4", ".webm", ".mov", ".mkv", ".gif") {
-									continue
-								}
-								outPath, err := c.downloadViewFile(item.Filename, item.Subfolder, item.Type, destDir)
-								if err == nil && outPath != "" {
-									saved = append(saved, outPath)
-								}
-							}
-						}
-					}
-					if len(saved) > 0 {
-						return saved, nil
-					}
-					return nil, fmt.Errorf("ComfyUI finished without producing %s outputs", mediaKind)
 				}
+				if len(saved) > 0 {
+					return saved, nil
+				}
+				return nil, fmt.Errorf("ComfyUI finished without producing %s outputs", mediaKind)
 			}
 		} else if resp != nil {
 			resp.Body.Close()
@@ -295,7 +349,11 @@ func (c *Client) downloadViewFile(filename, subfolder, ftype, destDir string) (s
 		q.Set("subfolder", subfolder)
 	}
 	q.Set("type", ftype)
-	resp, err := c.HTTP.Get(c.BaseURL + "/view?" + q.Encode())
+	dlCli := c.DownloadHTTP
+	if dlCli == nil {
+		dlCli = c.HTTP
+	}
+	resp, err := dlCli.Get(c.BaseURL + "/view?" + q.Encode())
 	if err != nil {
 		return "", err
 	}
@@ -384,7 +442,8 @@ func computeWSAccept(key string) string {
 }
 
 func readWSFrame(conn net.Conn, br *bufio.Reader) (byte, []byte, error) {
-	_ = conn.SetReadDeadline(time.Now().Add(45 * time.Second))
+	// Heavy 14B-22B model loads and video VAE decodes on 8 GB VRAM can pause WS traffic for several minutes.
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Minute))
 	var hdr [2]byte
 	if _, err := io.ReadFull(br, hdr[:]); err != nil {
 		return 0, nil, err

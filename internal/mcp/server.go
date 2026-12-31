@@ -2,10 +2,12 @@ package mcp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"hopper/internal/catalog"
 	"hopper/internal/comfy"
@@ -95,7 +97,7 @@ func (e *Engine) Handle(req rpcRequest) rpcResponse {
 				},
 				"serverInfo": map[string]any{
 					"name":    "hopper",
-					"version": "0.1.0",
+					"version": "0.1.1",
 				},
 			},
 		}
@@ -278,10 +280,39 @@ func (e *Engine) callTool(name string, args map[string]any) (any, bool) {
 		if params == nil {
 			params = map[string]any{}
 		}
+		relAfter, _ := args["release_vram_after"].(bool)
 		_, doneCh := e.Queue.Enqueue(gpu.JobRequest{
-			Kind:          "recipe",
-			RecipeID:      recipeID,
-			Title:         strOr(args, "title", recipeID),
+			Kind:             "recipe",
+			RecipeID:         recipeID,
+			Title:            strOr(args, "title", recipeID),
+			Params:           params,
+			ProjectSlug:      strArg(args, "project_slug"),
+			SourceAssetID:    strArg(args, "source_asset_id"),
+			CreatedBy:        strOr(args, "from", "agent:mcp"),
+			ReleaseVRAMAfter: relAfter,
+		})
+		result := <-doneCh
+		if result.Status != "done" {
+			return map[string]any{"ok": false, "job": result}, true
+		}
+		return map[string]any{"ok": true, "job": result}, false
+
+	case "hopper_run_runner":
+		if e.Queue == nil {
+			return map[string]any{"error": "execution queue unavailable"}, true
+		}
+		runnerID := strArg(args, "runner_id")
+		if runnerID == "" {
+			return map[string]any{"error": "runner_id is required"}, true
+		}
+		params, _ := args["params"].(map[string]any)
+		if params == nil {
+			params = map[string]any{}
+		}
+		_, doneCh := e.Queue.Enqueue(gpu.JobRequest{
+			Kind:          "runner",
+			RunnerID:      runnerID,
+			Title:         strOr(args, "title", runnerID),
 			Params:        params,
 			ProjectSlug:   strArg(args, "project_slug"),
 			SourceAssetID: strArg(args, "source_asset_id"),
@@ -292,6 +323,23 @@ func (e *Engine) callTool(name string, args map[string]any) (any, bool) {
 			return map[string]any{"ok": false, "job": result}, true
 		}
 		return map[string]any{"ok": true, "job": result}, false
+
+	case "hopper_release_vram":
+		keep := strArg(args, "keep_service")
+		force, _ := args["force"].(bool)
+		var st gpu.Status
+		var err error
+		if force {
+			st, err = gpu.ReleaseVRAM(cfg, keep)
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			st, err = gpu.ReleaseVRAMLocked(ctx, cfg, keep)
+		}
+		if err != nil {
+			return map[string]any{"ok": false, "error": err.Error(), "gpu": st}, true
+		}
+		return map[string]any{"ok": true, "gpu": st}, false
 
 	case "hopper_list_projects":
 		list, err := e.ProjectStore.List()
@@ -423,12 +471,40 @@ func toolDefinitions() []toolDef {
 				"type":     "object",
 				"required": []string{"recipe_id"},
 				"properties": map[string]any{
-					"recipe_id":       map[string]any{"type": "string"},
+					"recipe_id":          map[string]any{"type": "string"},
+					"params":             map[string]any{"type": "object"},
+					"project_slug":       map[string]any{"type": "string"},
+					"source_asset_id":    map[string]any{"type": "string"},
+					"title":              map[string]any{"type": "string"},
+					"from":               map[string]any{"type": "string"},
+					"release_vram_after": map[string]any{"type": "boolean", "description": "If true, unload ComfyUI VRAM immediately after completing this job."},
+				},
+			},
+		},
+		{
+			Name:        "hopper_run_runner",
+			Description: "Execute a configured external CLI runner (e.g. SeedVR2 upscaler, VoxCPM2/Qwen3 TTS, TripoSG 3D) with automatic cross-process GPU locking and VRAM handoff.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"runner_id"},
+				"properties": map[string]any{
+					"runner_id":       map[string]any{"type": "string"},
 					"params":          map[string]any{"type": "object"},
 					"project_slug":    map[string]any{"type": "string"},
 					"source_asset_id": map[string]any{"type": "string"},
 					"title":           map[string]any{"type": "string"},
 					"from":            map[string]any{"type": "string"},
+				},
+			},
+		},
+		{
+			Name:        "hopper_release_vram",
+			Description: "Safely unload ComfyUI and stop heavy GPU services to free VRAM for other workloads (waits for active Hopper GPU jobs unless force=true).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"keep_service": map[string]any{"type": "string", "description": "Optional service key to exclude from stopping."},
+					"force":        map[string]any{"type": "boolean", "description": "If true, skip waiting for the cross-process GPU mutex."},
 				},
 			},
 		},

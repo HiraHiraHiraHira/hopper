@@ -1,14 +1,14 @@
 ---
 name: hopper
-description: Local-first creative studio & agent-native workflow queue for ComfyUI and pluggable local runners. Use when generating or editing images/video via ComfyUI recipes, pushing structured creative drafts to a human review inbox (LOA handoff), authoring/registering ComfyUI workflow schemas, or organizing storyboard project assets and lineage.
+description: Local-first creative studio & agent-native workflow queue for ComfyUI and pluggable local runners. Use when generating or editing images/video/audio/3D via ComfyUI recipes or external local runners, pushing structured creative drafts to a human review inbox (LOA handoff), authoring/registering ComfyUI workflow schemas, managing single-GPU VRAM locks, or organizing storyboard project assets and lineage.
 ---
 
 # Hopper Agent Skill
 
-Hopper separates **workflow execution** (ComfyUI + optional external runners) from **human creative curation** via three equal surfaces backed by one pure-Go engine:
+Hopper separates **workflow execution** (ComfyUI + pluggable external CLI runners) from **human creative curation** via three equal surfaces backed by one pure-Go engine with cross-process single-GPU locking (`Local\HopperGPUExecutionMutex`):
 
 1. **CLI (`hopper`)** — headless, scriptable, `--json` ready
-2. **Native MCP stdio (`hopper mcp`)** — 11 structured tools for AI agents
+2. **Native MCP stdio (`hopper mcp`)** — 13 structured tools for AI agents
 3. **Desktop Studio (`Hopper`)** — calm visual workbench, Inbox, and Storyboard Lineage Board
 
 ## When to Push a Draft vs. Run Directly (LOA Boundary)
@@ -16,9 +16,10 @@ Hopper separates **workflow execution** (ComfyUI + optional external runners) fr
 - **Push to Inbox (`hopper draft push` / `hopper_push_draft`)** when:
   - Exploring art direction, visual concepts, or LoRA recipes where the human should visually inspect parameters before spending GPU time.
   - Proposing a new ComfyUI workflow (`--propose` / `require_approval: true`) for human adoption.
-- **Run directly (`hopper run` / `hopper_run_recipe`)** when:
-  - The user explicitly asked to generate/edit/upscale now, or approved a concrete shot list.
+- **Run directly (`hopper run` / `hopper_run_recipe` / `hopper_run_runner`)** when:
+  - The user explicitly asked to generate, edit, upscale, synthesize audio, or generate 3D now, or approved a concrete shot list.
   - Always check `hopper status --json` (`hopper_status`) first to confirm VRAM headroom and ComfyUI reachability.
+  - On 8 GB VRAM GPUs, pass `release_vram_after: true` (or call `hopper_release_vram` / `hopper vram release`) when handing the GPU back to another heavy engine (LLM / SeedVR2 / TTS / 3D).
 
 ## Core CLI Patterns
 
@@ -26,9 +27,10 @@ Hopper separates **workflow execution** (ComfyUI + optional external runners) fr
 # 1. Inspect GPU VRAM, ComfyUI status, and pending Inbox count
 hopper status --json
 
-# 2. Discover declarative ComfyUI recipes & inspect typed fields
+# 2. Discover declarative ComfyUI recipes & external runners
 hopper recipes list --json
 hopper recipes show krea2-turbo-int8
+hopper runner list --json
 
 # 3. Search installed LoRAs by architecture
 hopper loras list --arch Krea2 --json
@@ -46,9 +48,20 @@ hopper draft push \
 # 5. Register a new ComfyUI API workflow (auto-infers schema.json if omitted)
 hopper recipes register --workflow ./my_flow_api.json --id my-flow --name "My Custom Flow" --propose --json
 
-# 6. Execute directly and record lineage into a Project storyboard
+# 6. Execute a ComfyUI recipe or external runner and record lineage into a Project storyboard
 hopper run krea2-turbo-int8 --project autumn-lookbook --param prompt="..." --json
+hopper runner run seedvr2-7b --project autumn-lookbook --source-asset ast_xxx --param input="C:\path\to\still.png" --json
+
+# 7. Safely release VRAM after heavy runs (waits for active Hopper GPU lock)
+hopper vram release --json
 ```
+
+## MCP Tools (`hopper mcp` — 13 tools)
+
+- Discovery & Telemetry: `hopper_status`, `hopper_list_recipes`, `hopper_get_recipe`, `hopper_list_loras`
+- Human–Agent Handoff (LOA): `hopper_push_draft`, `hopper_list_inbox`, `hopper_register_recipe`
+- Execution & VRAM Control: `hopper_run_recipe` (supports `release_vram_after`), `hopper_run_runner`, `hopper_release_vram`
+- Storyboard & Lineage: `hopper_list_projects`, `hopper_create_project`, `hopper_list_assets`
 
 ## MCP Configuration
 

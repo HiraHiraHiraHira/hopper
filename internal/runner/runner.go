@@ -49,6 +49,8 @@ func Execute(ctx context.Context, spec config.RunnerSpec, params map[string]any,
 		defaultOut = filepath.Join(outputDir, fmt.Sprintf("%s_%d.wav", spec.ID, time.Now().Unix()))
 	} else if spec.Category == "3d" {
 		defaultOut = filepath.Join(outputDir, fmt.Sprintf("%s_%d.glb", spec.ID, time.Now().Unix()))
+	} else if spec.Category == "video" {
+		defaultOut = filepath.Join(outputDir, fmt.Sprintf("%s_%d.mp4", spec.ID, time.Now().Unix()))
 	}
 	if strings.TrimSpace(resolved["output"]) == "" {
 		resolved["output"] = defaultOut
@@ -120,15 +122,21 @@ func discoverOutputs(stdout, expectedOut string) []string {
 		}
 	}
 
-	// Check JSON output or OUTPUT: lines
+	// Check JSON output (raw or PREFIX:{...}) or OUTPUT: lines
 	for _, ln := range strings.Split(stdout, "\n") {
 		ln = strings.TrimSpace(ln)
 		if ln == "" {
 			continue
 		}
+		jsonCandidate := ""
 		if strings.HasPrefix(ln, "{") && strings.HasSuffix(ln, "}") {
+			jsonCandidate = ln
+		} else if idx := strings.Index(ln, ":{"); idx > 0 && strings.HasSuffix(ln, "}") {
+			jsonCandidate = ln[idx+1:]
+		}
+		if jsonCandidate != "" {
 			var m map[string]any
-			if json.Unmarshal([]byte(ln), &m) == nil {
+			if json.Unmarshal([]byte(jsonCandidate), &m) == nil {
 				for _, k := range []string{"output", "output_path", "path", "file"} {
 					if v, ok := m[k].(string); ok {
 						addIfExists(v)

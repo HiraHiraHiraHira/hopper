@@ -17,8 +17,8 @@
 3. **Project & Storyboard Lineage Board**  
    Organize references, generated stills, edits, upscales, and video clips inside file-first projects (`~/.hopper/projects/<slug>/project.json`). Every generated output records its recipe ID, resolved parameters, seed, creator, and `source_asset_id` parent so you can trace lineage, compare 1:1 before/after, and reproduce any shot.
 
-4. **Single-GPU VRAM Discipline & Zero Hardcoding**  
-   One FIFO GPU queue talks directly to ComfyUI's HTTP + WebSocket API (live step progress, preview frames, instant interrupt). All machine-specific paths — model directories, gallery folders, services, and optional external CLI runners (e.g. SeedVR2, TTS, 3D, LoRA trainers) — live outside Git in `~/.hopper/config.json`.
+4. **Cross-Process Single-GPU VRAM Discipline & Zero Hardcoding**  
+   One FIFO GPU queue backed by a cross-process Windows named mutex (`Local\HopperGPUExecutionMutex`) keeps Desktop, CLI, and MCP runs from colliding on a single GPU. It talks directly to ComfyUI's HTTP + WebSocket API (live step progress, preview frames, instant interrupt, mixed-type video/audio history parsing). All machine-specific paths — model directories, gallery folders, services, and optional external CLI runners (e.g. SeedVR2, TTS, 3D, LoRA trainers) — live outside Git in `~/.hopper/config.json`.
 
 ---
 
@@ -48,18 +48,27 @@
 - [Bun](https://bun.sh/) (for building the desktop frontend)
 - Running [ComfyUI](https://github.com/comfyanonymous/ComfyUI) instance (default `http://127.0.0.1:8188`)
 
-### Build CLI + MCP Server
+### Build CLI + MCP Server + Desktop App
+```powershell
+# All-in-one Windows build (tests + hopper.exe + Hopper.exe + optional PATH setup)
+.\scripts\build.ps1 -AddToUserPath
+```
+
+Or manually:
 ```bash
 go test ./...
 go build -o hopper.exe ./cmd/hopper
 ./hopper.exe init
 ./hopper.exe status
-```
-
-### Build Native Desktop App (MyGo)
-```bash
 bun install
 mygo build -skip-installer
+```
+
+### Run Recipes, External Runners & VRAM Handoff
+```bash
+hopper run zimage-turbo-int8 --project lookbook-01 --param prompt="..." --json
+hopper runner run seedvr2-7b --project lookbook-01 --source-asset ast_xxx --param input_image="still.png" --json
+hopper vram release --json
 ```
 
 ### Connect an AI Agent
