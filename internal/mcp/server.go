@@ -18,6 +18,9 @@ import (
 	"hopper/internal/workflow"
 )
 
+// ServerVersion is reported in MCP initialize serverInfo and can be overridden via -ldflags.
+var ServerVersion = "0.1.3"
+
 // Engine wires Hopper's shared core stores into the native Go MCP stdio server.
 type Engine struct {
 	GetConfig    func() config.Config
@@ -97,7 +100,7 @@ func (e *Engine) Handle(req rpcRequest) rpcResponse {
 				},
 				"serverInfo": map[string]any{
 					"name":    "hopper",
-					"version": "0.1.2",
+					"version": ServerVersion,
 				},
 			},
 		}

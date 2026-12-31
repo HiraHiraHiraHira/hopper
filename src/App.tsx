@@ -251,7 +251,7 @@ export const App: React.FC = () => {
           <div className="sidebar-brand">
             <HopperLogo size={20} />
             <span className="brand-wordmark">Hopper</span>
-            <span className="brand-version num">v0.1.2</span>
+            <span className="brand-version num">v0.1.3</span>
           </div>
 
           <nav className="sidebar-nav">

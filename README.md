@@ -87,6 +87,11 @@ Install [`skills/hopper/SKILL.md`](skills/hopper/SKILL.md) and register `hopper 
 
 ---
 
+## CI & Release Pipeline
+
+- **Continuous Integration (`.github/workflows/ci.yml`)**: Every push to `main` and every PR runs `go test -v -count=1 ./...`, compiles `hopper.exe`, builds the full MyGo Windows desktop app (`Hopper.exe`), runs a CLI smoke test, and uploads CI artifacts.
+- **Automated Releases (`.github/workflows/release.yml`)**: Pushing any `v*` tag (or running `.\scripts\release.ps1 -Version 0.1.3`) builds version-stamped `hopper.exe`, `Hopper.exe`, the Windows NSIS installer (`hopper-setup-<ver>-amd64.exe`), portable desktop/CLI zip archives, and `SHA256SUMS.txt`, and publishes a GitHub Release automatically.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

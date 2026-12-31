@@ -116,7 +116,7 @@ func ConfigPath() string {
 func Default() Config {
 	root := HomeDir()
 	return Config{
-		Version:         "0.1.2",
+		Version:         "0.1.3",
 		ComfyURL:        "http://127.0.0.1:8188",
 		ComfyAutoStart:  true,
 		ComfyServiceKey: "comfyui",

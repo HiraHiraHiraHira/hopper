@@ -3,7 +3,7 @@ import { defineConfig } from "mygo-cli";
 export default defineConfig({
   name: "Hopper",
   identifier: "dev.hopper.studio",
-  version: "0.1.2",
+  version: "0.1.3",
   devUrl: "http://localhost:5173",
   devCommand: "bun run dev:web",
   buildCommand: "bun run build:web",
