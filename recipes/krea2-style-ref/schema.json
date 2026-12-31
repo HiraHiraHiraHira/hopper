@@ -1,0 +1,88 @@
+{
+  "id": "krea2-style-ref",
+  "name": "Krea-2 风格迁移 (Style Ref)",
+  "category": "edit",
+  "media_kind": "image",
+  "arch": "Krea2",
+  "description": "拖入参考图吸取构图笔触、色调与质感，用文字描述重构全新主体。",
+  "tags": [
+    "style-transfer",
+    "i2i",
+    "reference"
+  ],
+  "estimated_sec": 42,
+  "estimated_vram_gb": 6.6,
+  "author": "builtin",
+  "fields": [
+    {
+      "key": "input_image",
+      "label": "风格参考图",
+      "type": "image",
+      "node_id": "6",
+      "input_key": "image",
+      "required": true
+    },
+    {
+      "key": "prompt",
+      "label": "新主体描述",
+      "type": "textarea",
+      "node_id": "7",
+      "input_key": "prompt",
+      "required": true,
+      "placeholder": "Keep the reference lighting and texture, depict a solitary ceramic vessel on travertine stone..."
+    },
+    {
+      "key": "strength",
+      "label": "风格参考强度",
+      "type": "slider",
+      "node_id": "2",
+      "input_key": "strength_model",
+      "default": 1.0,
+      "min": 0.2,
+      "max": 1.4,
+      "step": 0.05
+    },
+    {
+      "key": "width",
+      "label": "宽度",
+      "type": "integer",
+      "node_id": "14",
+      "input_key": "width",
+      "default": 1024,
+      "min": 512,
+      "max": 1536,
+      "align_to": 16
+    },
+    {
+      "key": "height",
+      "label": "高度",
+      "type": "integer",
+      "node_id": "14",
+      "input_key": "height",
+      "default": 1280,
+      "min": 512,
+      "max": 1536,
+      "align_to": 16
+    },
+    {
+      "key": "steps",
+      "label": "采样步数",
+      "type": "integer",
+      "node_id": "13",
+      "input_key": "steps",
+      "default": 10,
+      "min": 4,
+      "max": 24,
+      "advanced": true
+    },
+    {
+      "key": "seed",
+      "label": "随机种子 (-1 随机)",
+      "type": "integer",
+      "node_id": "11",
+      "input_key": "noise_seed",
+      "default": -1,
+      "advanced": true
+    }
+  ]
+}

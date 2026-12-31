@@ -1,0 +1,102 @@
+{
+  "id": "moss-sft-cn",
+  "name": "MOSS SFT 东方美学",
+  "category": "image",
+  "media_kind": "image",
+  "arch": "MOSS",
+  "description": "原生理解长中文语境与东方水墨/线稿/观澜美学，支持 MOSS 风格 LoRA。",
+  "tags": [
+    "chinese",
+    "editorial",
+    "aesthetic"
+  ],
+  "estimated_sec": 55,
+  "estimated_vram_gb": 6.8,
+  "author": "builtin",
+  "lora_anchor": {
+    "source_node_id": "28",
+    "source_slot": 0,
+    "target_node_id": "38",
+    "target_input_key": "model",
+    "start_node_id": 900
+  },
+  "fields": [
+    {
+      "key": "prompt",
+      "label": "中文 / 双语提示词",
+      "type": "textarea",
+      "node_id": "29",
+      "input_key": "text",
+      "required": true,
+      "placeholder": "直接用自然中文描述构图、光影、材质与留白氛围..."
+    },
+    {
+      "key": "negative_prompt",
+      "label": "负向提示词",
+      "type": "textarea",
+      "node_id": "36",
+      "input_key": "text",
+      "default": "",
+      "advanced": true
+    },
+    {
+      "key": "width",
+      "label": "宽度",
+      "type": "integer",
+      "node_id": "35",
+      "input_key": "width",
+      "default": 1024,
+      "min": 512,
+      "max": 1536,
+      "align_to": 16
+    },
+    {
+      "key": "height",
+      "label": "高度",
+      "type": "integer",
+      "node_id": "35",
+      "input_key": "height",
+      "default": 1280,
+      "min": 512,
+      "max": 1536,
+      "align_to": 16
+    },
+    {
+      "key": "steps",
+      "label": "采样步数",
+      "type": "integer",
+      "node_id": "31",
+      "input_key": "steps",
+      "default": 24,
+      "min": 12,
+      "max": 40
+    },
+    {
+      "key": "cfg",
+      "label": "CFG 引导",
+      "type": "slider",
+      "node_id": "31",
+      "input_key": "cfg",
+      "default": 3.5,
+      "min": 1.0,
+      "max": 7.0,
+      "step": 0.5,
+      "advanced": true
+    },
+    {
+      "key": "loras",
+      "label": "叠挂 LoRA（最多 3 个）",
+      "type": "lora_stack",
+      "arch_hint": "MOSS"
+    },
+    {
+      "key": "seed",
+      "label": "随机种子 (-1 随机)",
+      "type": "integer",
+      "node_id": "31",
+      "input_key": "seed",
+      "default": -1,
+      "advanced": true
+    }
+  ]
+}

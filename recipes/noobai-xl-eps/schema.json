@@ -1,0 +1,111 @@
+{
+  "id": "noobai-xl-eps",
+  "name": "NoobAI-XL 厚涂插画",
+  "category": "image",
+  "media_kind": "image",
+  "arch": "NoobAI / ILXL",
+  "description": "面向 Danbooru 标签体系的史诗厚涂与精致日系插画，支持全套 ILXL / NoobAI LoRA。",
+  "tags": [
+    "anime",
+    "painterly",
+    "danbooru"
+  ],
+  "estimated_sec": 32,
+  "estimated_vram_gb": 5.5,
+  "author": "builtin",
+  "lora_anchor": {
+    "source_node_id": "1",
+    "source_slot": 0,
+    "target_node_id": "6",
+    "target_input_key": "model",
+    "start_node_id": 900
+  },
+  "fields": [
+    {
+      "key": "prompt",
+      "label": "Danbooru 标签 / 描述",
+      "type": "textarea",
+      "node_id": "2",
+      "input_key": "text",
+      "required": true,
+      "placeholder": "masterpiece, best quality, newest, painterly, 1girl..."
+    },
+    {
+      "key": "negative_prompt",
+      "label": "负向标签",
+      "type": "textarea",
+      "node_id": "3",
+      "input_key": "text",
+      "default": "worst quality, old, early, low quality, lowres, bad anatomy, bad hands, watermark, signature",
+      "advanced": true
+    },
+    {
+      "key": "width",
+      "label": "宽度",
+      "type": "integer",
+      "node_id": "4",
+      "input_key": "width",
+      "default": 1024,
+      "min": 640,
+      "max": 1536,
+      "align_to": 64
+    },
+    {
+      "key": "height",
+      "label": "高度",
+      "type": "integer",
+      "node_id": "4",
+      "input_key": "height",
+      "default": 1344,
+      "min": 640,
+      "max": 1536,
+      "align_to": 64
+    },
+    {
+      "key": "steps",
+      "label": "采样步数",
+      "type": "integer",
+      "node_id": "6",
+      "input_key": "steps",
+      "default": 28,
+      "min": 12,
+      "max": 45
+    },
+    {
+      "key": "cfg",
+      "label": "CFG 引导",
+      "type": "slider",
+      "node_id": "6",
+      "input_key": "cfg",
+      "default": 5.5,
+      "min": 2.0,
+      "max": 10.0,
+      "step": 0.5,
+      "advanced": true
+    },
+    {
+      "key": "loras",
+      "label": "叠挂 LoRA（最多 3 个）",
+      "type": "lora_stack",
+      "arch_hint": "NoobAI"
+    },
+    {
+      "key": "seed",
+      "label": "随机种子 (-1 随机)",
+      "type": "integer",
+      "node_id": "6",
+      "input_key": "seed",
+      "default": -1,
+      "advanced": true
+    },
+    {
+      "key": "checkpoint",
+      "label": "底模 Checkpoint",
+      "type": "string",
+      "node_id": "1",
+      "input_key": "ckpt_name",
+      "default": "NoobAI-XL-v1.1.safetensors",
+      "advanced": true
+    }
+  ]
+}

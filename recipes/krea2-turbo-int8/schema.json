@@ -1,0 +1,96 @@
+{
+  "id": "krea2-turbo-int8",
+  "name": "Krea-2 Turbo 电影大片",
+  "category": "image",
+  "media_kind": "image",
+  "arch": "Krea2",
+  "description": "电影级光影构图与时尚杂志质感，适配 Krea2 与 MJ 风格 LoRA 叠挂。",
+  "tags": [
+    "cinema",
+    "editorial",
+    "fast"
+  ],
+  "estimated_sec": 35,
+  "estimated_vram_gb": 6.5,
+  "author": "builtin",
+  "lora_anchor": {
+    "source_node_id": "1",
+    "source_slot": 0,
+    "target_node_id": "12",
+    "target_input_key": "model",
+    "extra_targets": [
+      {
+        "node_id": "13",
+        "input_key": "model"
+      }
+    ],
+    "start_node_id": 900
+  },
+  "fields": [
+    {
+      "key": "prompt",
+      "label": "画面描述",
+      "type": "textarea",
+      "node_id": "4",
+      "input_key": "text",
+      "required": true,
+      "placeholder": "Describe lighting, lens, subject, and materials..."
+    },
+    {
+      "key": "width",
+      "label": "宽度",
+      "type": "integer",
+      "node_id": "6",
+      "input_key": "width",
+      "default": 1024,
+      "min": 512,
+      "max": 1536,
+      "align_to": 16
+    },
+    {
+      "key": "height",
+      "label": "高度",
+      "type": "integer",
+      "node_id": "6",
+      "input_key": "height",
+      "default": 1280,
+      "min": 512,
+      "max": 1536,
+      "align_to": 16
+    },
+    {
+      "key": "steps",
+      "label": "采样步数",
+      "type": "integer",
+      "node_id": "13",
+      "input_key": "steps",
+      "default": 10,
+      "min": 4,
+      "max": 28
+    },
+    {
+      "key": "loras",
+      "label": "叠挂 LoRA（最多 3 个）",
+      "type": "lora_stack",
+      "arch_hint": "Krea2"
+    },
+    {
+      "key": "seed",
+      "label": "随机种子 (-1 随机)",
+      "type": "integer",
+      "node_id": "7",
+      "input_key": "noise_seed",
+      "default": -1,
+      "advanced": true
+    },
+    {
+      "key": "unet_name",
+      "label": "底模文件",
+      "type": "string",
+      "node_id": "1",
+      "input_key": "unet_name",
+      "default": "krea2_turbo_int8_convrot.safetensors",
+      "advanced": true
+    }
+  ]
+}

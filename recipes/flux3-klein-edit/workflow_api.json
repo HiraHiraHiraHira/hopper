@@ -1,0 +1,170 @@
+{
+  "101": {
+    "class_type": "UnetLoaderGGUF",
+    "inputs": {
+      "unet_name": "flux-3-image-klein-UD-Q4_K_XL.gguf"
+    }
+  },
+  "102": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_4b_int8_convrot.safetensors",
+      "type": "flux3",
+      "device": "default"
+    }
+  },
+  "103": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "flux2-vae.safetensors"
+    }
+  },
+  "132": {
+    "class_type": "ModelSamplingFlux",
+    "inputs": {
+      "model": [
+        "101",
+        0
+      ],
+      "max_shift": 2.77259,
+      "base_shift": 2.77259,
+      "width": 1024,
+      "height": 1024
+    }
+  },
+  "133": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": ""
+    }
+  },
+  "134": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": {
+      "image": [
+        "133",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "megapixels": 1.0,
+      "resolution_steps": 16
+    }
+  },
+  "135": {
+    "class_type": "VAEEncode",
+    "inputs": {
+      "pixels": [
+        "134",
+        0
+      ],
+      "vae": [
+        "103",
+        0
+      ]
+    }
+  },
+  "104": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "102",
+        0
+      ],
+      "text": ""
+    }
+  },
+  "105": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "102",
+        0
+      ],
+      "text": ""
+    }
+  },
+  "136": {
+    "class_type": "ReferenceLatent",
+    "inputs": {
+      "conditioning": [
+        "104",
+        0
+      ],
+      "latent": [
+        "135",
+        0
+      ]
+    }
+  },
+  "137": {
+    "class_type": "ReferenceLatent",
+    "inputs": {
+      "conditioning": [
+        "105",
+        0
+      ],
+      "latent": [
+        "135",
+        0
+      ]
+    }
+  },
+  "106": {
+    "class_type": "EmptyFlux2LatentImage",
+    "inputs": {
+      "width": 1024,
+      "height": 1024,
+      "batch_size": 1
+    }
+  },
+  "107": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "132",
+        0
+      ],
+      "positive": [
+        "136",
+        0
+      ],
+      "negative": [
+        "137",
+        0
+      ],
+      "latent_image": [
+        "106",
+        0
+      ],
+      "seed": 1,
+      "steps": 8,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0
+    }
+  },
+  "108": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "107",
+        0
+      ],
+      "vae": [
+        "103",
+        0
+      ]
+    }
+  },
+  "109": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "108",
+        0
+      ],
+      "filename_prefix": "hopper_flux3_edit"
+    }
+  }
+}

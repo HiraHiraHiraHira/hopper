@@ -1,0 +1,38 @@
+{
+  "id": "fast-4x-upscale",
+  "name": "4x-UltraSharp 极速高清放大",
+  "category": "upscale",
+  "media_kind": "image",
+  "arch": "ESRGAN",
+  "description": "2 秒内完成无重绘 4 倍锐化放大，适合定稿成图直接出印刷级分辨率。",
+  "tags": [
+    "upscale",
+    "4x",
+    "instant"
+  ],
+  "estimated_sec": 3,
+  "estimated_vram_gb": 1.5,
+  "author": "builtin",
+  "fields": [
+    {
+      "key": "input_image",
+      "label": "待放大图片",
+      "type": "image",
+      "node_id": "2",
+      "input_key": "image",
+      "required": true
+    },
+    {
+      "key": "upscale_model",
+      "label": "放大模型",
+      "type": "select",
+      "node_id": "1",
+      "input_key": "model_name",
+      "default": "4x-UltraSharp.pth",
+      "options": [
+        "4x-UltraSharp.pth",
+        "4x_NMKD-Siax_200k.pth"
+      ]
+    }
+  ]
+}

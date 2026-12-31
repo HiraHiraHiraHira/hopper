@@ -1,0 +1,23 @@
+# Build outputs & binaries
+build/
+dist/
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Dependencies
+node_modules/
+
+# Local runtime & user state
+.env
+*.local.json
+favorites.json
+state.db*
+*.log
+
+# OS & editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

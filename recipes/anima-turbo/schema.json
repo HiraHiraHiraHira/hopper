@@ -1,0 +1,90 @@
+{
+  "id": "anima-turbo",
+  "name": "Anima Turbo 极速插画",
+  "category": "image",
+  "media_kind": "image",
+  "arch": "Anima",
+  "description": "轻量高速动漫与插画生成，8 步极速出图，适合概念草图与角色试妆。",
+  "tags": [
+    "anime",
+    "illustration",
+    "fast"
+  ],
+  "estimated_sec": 12,
+  "estimated_vram_gb": 4.2,
+  "author": "builtin",
+  "lora_anchor": {
+    "source_node_id": "1",
+    "source_slot": 0,
+    "target_node_id": "7",
+    "target_input_key": "model",
+    "start_node_id": 900
+  },
+  "fields": [
+    {
+      "key": "prompt",
+      "label": "画面描述 / 标签",
+      "type": "textarea",
+      "node_id": "4",
+      "input_key": "text",
+      "required": true,
+      "placeholder": "1girl, painterly anime illustration, dramatic dusk rim light..."
+    },
+    {
+      "key": "negative_prompt",
+      "label": "负向提示词",
+      "type": "textarea",
+      "node_id": "5",
+      "input_key": "text",
+      "default": "worst quality, lowres, blurry, watermark, extra fingers",
+      "advanced": true
+    },
+    {
+      "key": "width",
+      "label": "宽度",
+      "type": "integer",
+      "node_id": "6",
+      "input_key": "width",
+      "default": 1024,
+      "min": 512,
+      "max": 1536,
+      "align_to": 16
+    },
+    {
+      "key": "height",
+      "label": "高度",
+      "type": "integer",
+      "node_id": "6",
+      "input_key": "height",
+      "default": 1280,
+      "min": 512,
+      "max": 1536,
+      "align_to": 16
+    },
+    {
+      "key": "steps",
+      "label": "采样步数",
+      "type": "integer",
+      "node_id": "7",
+      "input_key": "steps",
+      "default": 8,
+      "min": 4,
+      "max": 24
+    },
+    {
+      "key": "loras",
+      "label": "叠挂 LoRA（最多 3 个）",
+      "type": "lora_stack",
+      "arch_hint": "Anima"
+    },
+    {
+      "key": "seed",
+      "label": "随机种子 (-1 随机)",
+      "type": "integer",
+      "node_id": "7",
+      "input_key": "seed",
+      "default": -1,
+      "advanced": true
+    }
+  ]
+}

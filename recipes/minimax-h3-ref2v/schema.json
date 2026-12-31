@@ -1,0 +1,90 @@
+{
+  "id": "minimax-h3-ref2v",
+  "name": "MiniMax H3 参考图音画视频",
+  "category": "video",
+  "media_kind": "video",
+  "arch": "MiniMax H3",
+  "description": "基于角色参考图生成带同步环境音的电影镜头（HyperFlow 6 步加速）。",
+  "tags": [
+    "video",
+    "audio-sync",
+    "ref2v"
+  ],
+  "estimated_sec": 120,
+  "estimated_vram_gb": 7.4,
+  "author": "builtin",
+  "fields": [
+    {
+      "key": "input_image",
+      "label": "角色 / 场景参考图",
+      "type": "image",
+      "node_id": "20",
+      "input_key": "image",
+      "required": true
+    },
+    {
+      "key": "prompt",
+      "label": "镜头运动与音效描述",
+      "type": "textarea",
+      "node_id": "5",
+      "input_key": "prompt",
+      "required": true,
+      "placeholder": "Slow dolly-in shot, soft breeze moving hair, ambient rain sound..."
+    },
+    {
+      "key": "width",
+      "label": "视频宽度",
+      "type": "integer",
+      "node_id": "5",
+      "input_key": "width",
+      "default": 768,
+      "min": 512,
+      "max": 1024,
+      "align_to": 32
+    },
+    {
+      "key": "height",
+      "label": "视频高度",
+      "type": "integer",
+      "node_id": "5",
+      "input_key": "height",
+      "default": 448,
+      "min": 320,
+      "max": 768,
+      "align_to": 32
+    },
+    {
+      "key": "length",
+      "label": "帧数 (4k+1)",
+      "type": "integer",
+      "node_id": "5",
+      "input_key": "length",
+      "default": 49,
+      "min": 25,
+      "max": 97
+    },
+    {
+      "key": "steps",
+      "label": "HyperFlow 步数",
+      "type": "select",
+      "node_id": "6",
+      "input_key": "steps",
+      "default": 6,
+      "options": [
+        "4",
+        "6",
+        "8"
+      ],
+      "advanced": true
+    },
+    {
+      "key": "seed",
+      "label": "随机种子 (-1 随机)",
+      "type": "integer",
+      "node_id": "8",
+      "input_key": "noise_seed",
+      "default": -1,
+      "advanced": true
+    }
+  ]
+}

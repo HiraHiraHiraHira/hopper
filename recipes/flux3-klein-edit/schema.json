@@ -1,0 +1,77 @@
+{
+  "id": "flux3-klein-edit",
+  "name": "FLUX 3 Klein 指令改图",
+  "category": "edit",
+  "media_kind": "image",
+  "arch": "FLUX",
+  "description": "输入原图 + 自然语言修改指令（换光照、换服装、改背景），精准保持主体一致。",
+  "tags": [
+    "edit",
+    "instruction",
+    "i2i"
+  ],
+  "estimated_sec": 28,
+  "estimated_vram_gb": 5.8,
+  "author": "builtin",
+  "fields": [
+    {
+      "key": "input_image",
+      "label": "待编辑原图",
+      "type": "image",
+      "node_id": "133",
+      "input_key": "image",
+      "required": true
+    },
+    {
+      "key": "prompt",
+      "label": "改图指令",
+      "type": "textarea",
+      "node_id": "104",
+      "input_key": "text",
+      "required": true,
+      "placeholder": "Change the lighting to warm late-afternoon window shadows while preserving subject identity..."
+    },
+    {
+      "key": "width",
+      "label": "输出宽度",
+      "type": "integer",
+      "node_id": "106",
+      "input_key": "width",
+      "default": 1024,
+      "min": 512,
+      "max": 1536,
+      "align_to": 16
+    },
+    {
+      "key": "height",
+      "label": "输出高度",
+      "type": "integer",
+      "node_id": "106",
+      "input_key": "height",
+      "default": 1024,
+      "min": 512,
+      "max": 1536,
+      "align_to": 16
+    },
+    {
+      "key": "steps",
+      "label": "采样步数",
+      "type": "integer",
+      "node_id": "107",
+      "input_key": "steps",
+      "default": 8,
+      "min": 4,
+      "max": 20,
+      "advanced": true
+    },
+    {
+      "key": "seed",
+      "label": "随机种子 (-1 随机)",
+      "type": "integer",
+      "node_id": "107",
+      "input_key": "seed",
+      "default": -1,
+      "advanced": true
+    }
+  ]
+}

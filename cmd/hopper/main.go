@@ -1,0 +1,557 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"hopper/internal/catalog"
+	"hopper/internal/comfy"
+	"hopper/internal/config"
+	"hopper/internal/gpu"
+	"hopper/internal/inbox"
+	"hopper/internal/mcp"
+	"hopper/internal/project"
+	"hopper/internal/workflow"
+	"hopper/recipes"
+)
+
+const version = "0.1.0"
+
+func loadAllRecipes(cfg config.Config) ([]workflow.Recipe, error) {
+	builtin, _ := recipes.LoadBuiltin()
+	dirs := append([]string{cfg.RecipesDir}, cfg.ExtraRecipesDirs...)
+	userRecs, _ := workflow.LoadAll(dirs)
+	for i := range userRecs {
+		userRecs[i].Source = "user"
+	}
+	return workflow.MergeRecipes(builtin, userRecs), nil
+}
+
+type paramList []string
+
+func (p *paramList) String() string { return strings.Join(*p, ", ") }
+func (p *paramList) Set(v string) error {
+	*p = append(*p, v)
+	return nil
+}
+
+func parseParamFlags(raw []string) map[string]any {
+	out := map[string]any{}
+	for _, item := range raw {
+		idx := strings.Index(item, "=")
+		if idx <= 0 {
+			continue
+		}
+		k := strings.TrimSpace(item[:idx])
+		v := strings.TrimSpace(item[idx+1:])
+		if v == "true" {
+			out[k] = true
+		} else if v == "false" {
+			out[k] = false
+		} else if iv, err := strconv.ParseInt(v, 10, 64); err == nil {
+			out[k] = iv
+		} else if fv, err := strconv.ParseFloat(v, 64); err == nil {
+			out[k] = fv
+		} else {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func printJSON(v any) {
+	b, _ := json.MarshalIndent(v, "", "  ")
+	fmt.Println(string(b))
+}
+
+func usage() {
+	fmt.Printf(`hopper %s — Local-first creative studio & agent-native workflow queue
+
+Usage:
+  hopper status [--json]
+  hopper init [--force]
+  hopper recipes list [--json]
+  hopper recipes show <id> [--json]
+  hopper recipes register --workflow <file.json> [--schema <schema.json>] [--id <id>] [--name <name>] [--propose] [--json]
+  hopper draft push --recipe <id> --title <title> [--param k=v ...] [--project <slug>] [--note <text>] [--from <sender>] [--json]
+  hopper inbox list [--status all|pending|done] [--json]
+  hopper run <recipe-id> [--param k=v ...] [--project <slug>] [--source-asset <id>] [--json]
+  hopper projects list [--json]
+  hopper projects create <slug> [--name <name>] [--desc <text>] [--json]
+  hopper projects assets <slug> [--json]
+  hopper loras list [--arch <arch>] [--query <text>] [--json]
+  hopper mcp
+`, version)
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(0)
+	}
+	cmd := strings.ToLower(os.Args[1])
+	args := os.Args[2:]
+
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "config load error: %v\n", err)
+		os.Exit(1)
+	}
+	inboxStore := inbox.NewStore(cfg.InboxDir)
+	projStore := project.NewStore(cfg.ProjectsDir)
+
+	switch cmd {
+	case "-h", "--help", "help":
+		usage()
+	case "-v", "--version", "version":
+		fmt.Println("hopper", version)
+
+	case "init":
+		fs := flag.NewFlagSet("init", flag.ExitOnError)
+		force := fs.Bool("force", false, "Overwrite existing config.json")
+		_ = fs.Parse(args)
+		p := config.ConfigPath()
+		if !*force {
+			if _, err := os.Stat(p); err == nil {
+				fmt.Printf("Config already exists: %s (use --force to reset)\n", p)
+				return
+			}
+		}
+		def := config.Default()
+		if err := config.Save(def); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to save config: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Initialized Hopper workspace at %s\n", p)
+
+	case "status":
+		fs := flag.NewFlagSet("status", flag.ExitOnError)
+		asJSON := fs.Bool("json", false, "Output JSON")
+		_ = fs.Parse(args)
+		gpuSt, procs := gpu.QueryGPU(cfg.MinFreeVRAMMiB)
+		recs, _ := loadAllRecipes(cfg)
+		comfyOK := comfy.NewClient(cfg.ComfyURL).Ping()
+		payload := map[string]any{
+			"version":       version,
+			"config_path":   config.ConfigPath(),
+			"comfy_url":     cfg.ComfyURL,
+			"comfy_online":  comfyOK,
+			"gpu":           gpuSt,
+			"gpu_processes": procs,
+			"recipes_count": len(recs),
+			"runners_count": len(cfg.Runners),
+			"pending_inbox": inboxStore.PendingCount(),
+		}
+		if *asJSON {
+			printJSON(payload)
+			return
+		}
+		fmt.Printf("Hopper %s | Config: %s\n", version, config.ConfigPath())
+		fmt.Printf("ComfyUI: %s (online=%v) | Recipes: %d | Pending Inbox: %d\n", cfg.ComfyURL, comfyOK, len(recs), inboxStore.PendingCount())
+		if gpuSt.OK {
+			fmt.Printf("GPU: %s | VRAM: %d / %d MiB (%.1f%%) | Temp: %d°C\n", gpuSt.GPUName, gpuSt.UsedMiB, gpuSt.TotalMiB, gpuSt.UsedPct, gpuSt.TempC)
+		}
+
+	case "recipes":
+		handleRecipes(cfg, inboxStore, args)
+
+	case "draft":
+		handleDraft(inboxStore, args)
+
+	case "inbox":
+		handleInbox(inboxStore, args)
+
+	case "projects":
+		handleProjects(projStore, args)
+
+	case "loras":
+		handleLoras(cfg, args)
+
+	case "run":
+		handleRun(cfg, inboxStore, projStore, args)
+
+	case "mcp":
+		q := gpu.NewQueue(
+			func() config.Config {
+				c, _ := config.Load()
+				return c
+			},
+			func() []workflow.Recipe {
+				c, _ := config.Load()
+				r, _ := loadAllRecipes(c)
+				return r
+			},
+			inboxStore,
+			projStore,
+			nil,
+		)
+		eng := &mcp.Engine{
+			GetConfig: func() config.Config {
+				c, _ := config.Load()
+				return c
+			},
+			LoadRecipes: func() ([]workflow.Recipe, error) {
+				c, _ := config.Load()
+				return loadAllRecipes(c)
+			},
+			InboxStore:   inboxStore,
+			ProjectStore: projStore,
+			Queue:        q,
+		}
+		if err := mcp.ServeStdio(os.Stdin, os.Stdout, eng); err != nil {
+			fmt.Fprintf(os.Stderr, "mcp server error: %v\n", err)
+			os.Exit(1)
+		}
+
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command: %s\n", cmd)
+		usage()
+		os.Exit(2)
+	}
+}
+
+func handleRecipes(cfg config.Config, inboxStore *inbox.Store, args []string) {
+	if len(args) == 0 {
+		args = []string{"list"}
+	}
+	sub := strings.ToLower(args[0])
+	rest := args[1:]
+	switch sub {
+	case "list":
+		fs := flag.NewFlagSet("recipes list", flag.ExitOnError)
+		asJSON := fs.Bool("json", false, "Output JSON")
+		_ = fs.Parse(rest)
+		recs, _ := loadAllRecipes(cfg)
+		if *asJSON {
+			out := make([]map[string]any, 0, len(recs))
+			for _, r := range recs {
+				out = append(out, map[string]any{
+					"id":          r.Schema.ID,
+					"name":        r.Schema.Name,
+					"category":    r.Schema.Category,
+					"arch":        r.Schema.Arch,
+					"source":      r.Source,
+					"description": r.Schema.Description,
+				})
+			}
+			printJSON(map[string]any{"recipes": out, "count": len(out)})
+			return
+		}
+		for _, r := range recs {
+			fmt.Printf("%-22s %-8s %-12s %s (%s)\n", r.Schema.ID, r.Schema.Category, r.Schema.Arch, r.Schema.Name, r.Source)
+		}
+	case "show":
+		if len(rest) == 0 {
+			fmt.Fprintln(os.Stderr, "usage: hopper recipes show <id> [--json]")
+			os.Exit(2)
+		}
+		id := rest[0]
+		recs, _ := loadAllRecipes(cfg)
+		for _, r := range recs {
+			if r.Schema.ID == id {
+				printJSON(r.Schema)
+				return
+			}
+		}
+		fmt.Fprintf(os.Stderr, "recipe not found: %s\n", id)
+		os.Exit(1)
+	case "register":
+		fs := flag.NewFlagSet("recipes register", flag.ExitOnError)
+		wfPath := fs.String("workflow", "", "Path to ComfyUI workflow_api.json")
+		scPath := fs.String("schema", "", "Optional path to schema.json (auto-inferred if omitted)")
+		id := fs.String("id", "", "Recipe ID")
+		name := fs.String("name", "", "Recipe display name")
+		propose := fs.Bool("propose", false, "Push to human Inbox for review instead of installing directly")
+		from := fs.String("from", "agent:cli", "Sender identity")
+		note := fs.String("note", "", "Note explaining this workflow")
+		asJSON := fs.Bool("json", false, "Output JSON")
+		_ = fs.Parse(rest)
+		if *wfPath == "" {
+			fmt.Fprintln(os.Stderr, "--workflow is required")
+			os.Exit(2)
+		}
+		wfRaw, err := os.ReadFile(*wfPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "read workflow error: %v\n", err)
+			os.Exit(1)
+		}
+		var wf map[string]any
+		if err := json.Unmarshal(wfRaw, &wf); err != nil {
+			fmt.Fprintf(os.Stderr, "invalid workflow JSON: %v\n", err)
+			os.Exit(1)
+		}
+		var sc workflow.Schema
+		if *scPath != "" {
+			sb, err := os.ReadFile(*scPath)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "read schema error: %v\n", err)
+				os.Exit(1)
+			}
+			if err := json.Unmarshal(sb, &sc); err != nil {
+				fmt.Fprintf(os.Stderr, "invalid schema JSON: %v\n", err)
+				os.Exit(1)
+			}
+		} else {
+			stem := strings.TrimSuffix(filepath.Base(*wfPath), filepath.Ext(*wfPath))
+			rid := *id
+			if rid == "" {
+				rid = stem
+			}
+			rname := *name
+			if rname == "" {
+				rname = stem
+			}
+			sc = workflow.InferSchema(rid, rname, wf)
+		}
+		if *id != "" {
+			sc.ID = *id
+		}
+		if *name != "" {
+			sc.Name = *name
+		}
+		if *propose {
+			it, err := inboxStore.Push(inbox.Item{
+				Kind:             "recipe_proposal",
+				Title:            "新配方提案：" + sc.Name,
+				From:             *from,
+				Note:             *note,
+				RecipeID:         sc.ID,
+				ProposedSchema:   &sc,
+				ProposedWorkflow: wf,
+			})
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "push proposal error: %v\n", err)
+				os.Exit(1)
+			}
+			if *asJSON {
+				printJSON(it)
+			} else {
+				fmt.Printf("Proposed recipe %s to Inbox (%s)\n", sc.ID, it.ID)
+			}
+			return
+		}
+		rec, err := workflow.SaveRecipe(cfg.RecipesDir, sc, wf)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "save recipe error: %v\n", err)
+			os.Exit(1)
+		}
+		if *asJSON {
+			printJSON(map[string]any{"registered": true, "id": rec.Schema.ID, "dir": rec.Dir})
+		} else {
+			fmt.Printf("Registered recipe %s at %s\n", rec.Schema.ID, rec.Dir)
+		}
+	}
+}
+
+func handleDraft(inboxStore *inbox.Store, args []string) {
+	if len(args) > 0 && strings.ToLower(args[0]) == "push" {
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet("draft push", flag.ExitOnError)
+	recipeID := fs.String("recipe", "", "Recipe ID")
+	title := fs.String("title", "", "Draft title")
+	projectSlug := fs.String("project", "", "Target project slug")
+	from := fs.String("from", "agent:cli", "Sender identity")
+	note := fs.String("note", "", "Design note or rationale")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	var params paramList
+	fs.Var(&params, "param", "Recipe parameter key=value (repeatable)")
+	_ = fs.Parse(args)
+
+	if *recipeID == "" {
+		fmt.Fprintln(os.Stderr, "--recipe is required")
+		os.Exit(2)
+	}
+	it, err := inboxStore.Push(inbox.Item{
+		Kind:        "draft",
+		Title:       *title,
+		From:        *from,
+		Note:        *note,
+		RecipeID:    *recipeID,
+		ProjectSlug: *projectSlug,
+		Params:      parseParamFlags(params),
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "push draft error: %v\n", err)
+		os.Exit(1)
+	}
+	if *asJSON {
+		printJSON(it)
+	} else {
+		fmt.Printf("Pushed draft %s (%s) to Hopper Inbox\n", it.ID, it.Title)
+	}
+}
+
+func handleInbox(inboxStore *inbox.Store, args []string) {
+	if len(args) > 0 && strings.ToLower(args[0]) == "list" {
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet("inbox list", flag.ExitOnError)
+	status := fs.String("status", "all", "Filter by status")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	_ = fs.Parse(args)
+	items, err := inboxStore.List(*status)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "inbox list error: %v\n", err)
+		os.Exit(1)
+	}
+	if *asJSON {
+		printJSON(map[string]any{"items": items, "count": len(items)})
+		return
+	}
+	for _, it := range items {
+		fmt.Printf("%-26s %-9s %-14s %-18s %s\n", it.ID, it.Status, it.From, it.RecipeID, it.Title)
+	}
+}
+
+func handleProjects(projStore *project.Store, args []string) {
+	if len(args) == 0 {
+		args = []string{"list"}
+	}
+	sub := strings.ToLower(args[0])
+	rest := args[1:]
+	switch sub {
+	case "list":
+		fs := flag.NewFlagSet("projects list", flag.ExitOnError)
+		asJSON := fs.Bool("json", false, "Output JSON")
+		_ = fs.Parse(rest)
+		list, _ := projStore.List()
+		if *asJSON {
+			printJSON(map[string]any{"projects": list, "count": len(list)})
+			return
+		}
+		for _, p := range list {
+			fmt.Printf("%-20s %3d assets   %s\n", p.Slug, len(p.Assets), p.Name)
+		}
+	case "create":
+		if len(rest) == 0 {
+			fmt.Fprintln(os.Stderr, "usage: hopper projects create <slug> [--name ...] [--desc ...] [--json]")
+			os.Exit(2)
+		}
+		slug := rest[0]
+		fs := flag.NewFlagSet("projects create", flag.ExitOnError)
+		name := fs.String("name", slug, "Project name")
+		desc := fs.String("desc", "", "Project description")
+		asJSON := fs.Bool("json", false, "Output JSON")
+		_ = fs.Parse(rest[1:])
+		p, err := projStore.Create(slug, *name, *desc)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "create project error: %v\n", err)
+			os.Exit(1)
+		}
+		if *asJSON {
+			printJSON(p)
+		} else {
+			fmt.Printf("Created project %s (%s)\n", p.Slug, p.Name)
+		}
+	case "assets":
+		if len(rest) == 0 {
+			fmt.Fprintln(os.Stderr, "usage: hopper projects assets <slug> [--json]")
+			os.Exit(2)
+		}
+		slug := rest[0]
+		fs := flag.NewFlagSet("projects assets", flag.ExitOnError)
+		asJSON := fs.Bool("json", false, "Output JSON")
+		_ = fs.Parse(rest[1:])
+		p, err := projStore.Get(slug)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "project not found: %v\n", err)
+			os.Exit(1)
+		}
+		if *asJSON {
+			printJSON(p)
+			return
+		}
+		for _, a := range p.Assets {
+			fmt.Printf("%-24s %-9s %-18s %s\n", a.ID, a.Stage, a.RecipeID, a.Path)
+		}
+	}
+}
+
+func handleLoras(cfg config.Config, args []string) {
+	if len(args) > 0 && strings.ToLower(args[0]) == "list" {
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet("loras list", flag.ExitOnError)
+	arch := fs.String("arch", "", "Filter architecture")
+	query := fs.String("query", "", "Search text")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	_ = fs.Parse(args)
+	snap := catalog.ScanCatalog(cfg)
+	out := make([]catalog.LoraEntry, 0, len(snap.Loras))
+	for _, lr := range snap.Loras {
+		if *arch != "" && !strings.Contains(strings.ToLower(lr.Arch), strings.ToLower(*arch)) {
+			continue
+		}
+		if *query != "" && !strings.Contains(strings.ToLower(lr.Name+" "+lr.Summary), strings.ToLower(*query)) {
+			continue
+		}
+		out = append(out, lr)
+	}
+	if *asJSON {
+		printJSON(map[string]any{"loras": out, "count": len(out)})
+		return
+	}
+	for _, lr := range out {
+		fmt.Printf("%-14s %6.1f MB   %s\n", lr.Arch, lr.SizeMB, lr.ComfyName)
+	}
+}
+
+func handleRun(cfg config.Config, inboxStore *inbox.Store, projStore *project.Store, args []string) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: hopper run <recipe-id> [--param k=v ...] [--project slug] [--json]")
+		os.Exit(2)
+	}
+	recipeID := args[0]
+	fs := flag.NewFlagSet("run", flag.ExitOnError)
+	projectSlug := fs.String("project", "", "Target project slug for lineage")
+	sourceAsset := fs.String("source-asset", "", "Source asset ID for lineage")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	var params paramList
+	fs.Var(&params, "param", "Recipe parameter key=value (repeatable)")
+	_ = fs.Parse(args[1:])
+
+	q := gpu.NewQueue(
+		func() config.Config { return cfg },
+		func() []workflow.Recipe {
+			r, _ := loadAllRecipes(cfg)
+			return r
+		},
+		inboxStore,
+		projStore,
+		func(snap gpu.QueueSnapshot) {
+			if !*asJSON && snap.Running != nil {
+				fmt.Fprintf(os.Stderr, "\r[%3d%%] %s   ", snap.Running.Percent, snap.Running.Stage)
+			}
+		},
+	)
+	_, doneCh := q.Enqueue(gpu.JobRequest{
+		Kind:          "recipe",
+		RecipeID:      recipeID,
+		Title:         recipeID,
+		Params:        parseParamFlags(params),
+		ProjectSlug:   *projectSlug,
+		SourceAssetID: *sourceAsset,
+		CreatedBy:     "cli",
+	})
+	res := <-doneCh
+	if !*asJSON {
+		fmt.Fprintln(os.Stderr)
+	}
+	if *asJSON {
+		printJSON(res)
+	} else if res.Status != "done" {
+		fmt.Fprintf(os.Stderr, "Run failed: %s\n", res.Error)
+		os.Exit(1)
+	} else {
+		fmt.Printf("Done in %.2fs (seed=%d):\n", res.ElapsedSec, res.Seed)
+		for _, p := range res.Outputs {
+			fmt.Println(" ", p)
+		}
+	}
+}
