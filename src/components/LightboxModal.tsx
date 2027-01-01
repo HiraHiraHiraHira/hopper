@@ -20,6 +20,7 @@ import {
   type Recipe,
 } from "../mygo";
 import { defaultRecipeID, findRecipeByCapability } from "../utils/recipeMatch";
+import { isEditableTarget } from "../utils/keyboard";
 
 export interface LightboxTarget {
   path: string;
@@ -37,6 +38,7 @@ interface LightboxModalProps {
   fileURL: (p: string) => string;
   onClose: () => void;
   onNavigateAsset?: (asset: Asset) => void;
+  onNavigateCandidate?: (c: { path: string; title: string }) => void;
   onToggleStar?: (path: string, asset?: Asset) => Promise<boolean>;
   onUpdateStage?: (slug: string, asset: Asset, stage: string) => Promise<void>;
   onDelete?: (path: string, projectSlug?: string, assetID?: string) => Promise<void>;
@@ -63,6 +65,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   fileURL,
   onClose,
   onNavigateAsset,
+  onNavigateCandidate,
   onToggleStar,
   onUpdateStage,
   onDelete,
@@ -109,11 +112,30 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      // 单键快捷键：输入框聚焦时不触发，避免与打字/光标移动冲突
+      if (isEditableTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        const list = target.compareCandidates || [];
+        if (list.length < 2 || !onNavigateCandidate) return;
+        const idx = list.findIndex((c) => c.path === target.path);
+        if (idx < 0) return;
+        const next = list[(idx + (e.key === "ArrowRight" ? 1 : -1) + list.length) % list.length];
+        onNavigateCandidate(next);
+      } else if ((e.key === "c" || e.key === "C") && isImage) {
+        if (!compareOpen && !comparePath && target.compareCandidates?.length) {
+          const alt = target.compareCandidates.find((c) => c.path !== target.path);
+          if (alt) setComparePath(alt.path);
+        }
+        setCompareOpen((c) => !c);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, target.path, target.compareCandidates, onNavigateCandidate, isImage, compareOpen, comparePath]);
 
   const effectivePrompt =
     (target.asset?.params?.prompt as string) || meta?.prompt || "";

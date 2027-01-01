@@ -175,6 +175,18 @@ export const StudioView: React.FC<StudioViewProps> = ({
     onNotify(`已提交至 ComfyUI 队列：${activeRecipe.schema.name}`);
   };
 
+  // Ctrl+Enter 提交运行（组合键在输入框聚焦时也放行）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        void handleRun();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   const handleSaveVariant = async () => {
     if (!activeRecipe || !variantName.trim()) {
       onNotify("请输入变体名称");
@@ -361,9 +373,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
             />
 
             <div style={{ paddingTop: 8, display: "flex", gap: 8 }}>
-              <button className="btn primary" style={{ flex: 1, height: 38 }} onClick={handleRun}>
+              <button className="btn primary" style={{ flex: 1, height: 38 }} onClick={handleRun} title="Ctrl+Enter">
                 <Play size={14} />
                 运行配方
+                <span className="kbd-hint">Ctrl + Enter</span>
               </button>
               {running && (
                 <button
@@ -411,9 +424,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
               onNotify={onNotify}
             />
             <div style={{ paddingTop: 8, display: "flex", gap: 8 }}>
-              <button className="btn primary" style={{ flex: 1, height: 38 }} onClick={handleRun}>
+              <button className="btn primary" style={{ flex: 1, height: 38 }} onClick={handleRun} title="Ctrl+Enter">
                 <Play size={14} />
                 运行外部引擎
+                <span className="kbd-hint">Ctrl + Enter</span>
               </button>
               {running && (
                 <button

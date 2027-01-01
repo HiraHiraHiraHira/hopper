@@ -17,6 +17,12 @@ import {
   type LoraEntry,
   type Schema,
 } from "../mygo";
+import {
+  ASPECT_RATIOS,
+  currentRatioLabel,
+  fitAspectRatio,
+  matchAspectRatio,
+} from "../utils/aspectRatio";
 
 export interface StackedLoRA {
   name: string;
@@ -516,15 +522,60 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
     );
   };
 
+  // 画幅快捷：纯文字行，安静高亮；当前比例不在档位内时只标注不假装选中
+  const renderAspectRow = (wf: FieldSpec, hf: FieldSpec) => {
+    const curW = Number(values[wf.key] ?? wf.default ?? 0);
+    const curH = Number(values[hf.key] ?? hf.default ?? 0);
+    const active = matchAspectRatio(curW, curH);
+    const current = currentRatioLabel(curW, curH);
+    const align = wf.align_to || hf.align_to || 16;
+    return (
+      <div>
+        <div className="field-label">
+          <span>画幅</span>
+          {current && !active ? (
+            <span className="caption muted">当前 {current}</span>
+          ) : null}
+        </div>
+        <div className="aspect-row" role="group" aria-label="画幅比例">
+          {ASPECT_RATIOS.map((r) => (
+            <button
+              key={r.label}
+              type="button"
+              className={`aspect-opt${active === r.label ? " active" : ""}`}
+              aria-pressed={active === r.label}
+              onClick={() => {
+                const out = fitAspectRatio(curW, curH, r, align, wf, hf);
+                if (out) onChange({ ...values, [wf.key]: out.width, [hf.key]: out.height });
+              }}
+            >
+              {r.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
   // Group paired width/height integers cleanly into a 2-column row
   const renderFieldList = (fields: FieldSpec[]) => {
     const out: React.ReactNode[] = [];
     for (let i = 0; i < fields.length; i++) {
       const cur = fields[i];
       const next = fields[i + 1];
-      if (
-        (cur.key === "width" && next?.key === "height") ||
-        (cur.type === "integer" && next?.type === "integer" && cur.key !== "seed" && next.key !== "seed")
+      if (cur.key === "width" && next?.key === "height") {
+        out.push(
+          <React.Fragment key={cur.key + "_" + next.key}>
+            {renderAspectRow(cur, next)}
+            <div className="form-grid-2">
+              {renderField(cur)}
+              {renderField(next)}
+            </div>
+          </React.Fragment>
+        );
+        i++;
+      } else if (
+        cur.type === "integer" && next?.type === "integer" && cur.key !== "seed" && next.key !== "seed"
       ) {
         out.push(
           <div key={cur.key + "_" + next.key} className="form-grid-2">

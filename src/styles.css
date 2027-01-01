@@ -927,7 +927,48 @@ body,
 .form-stack {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3);
+}
+
+/* 画幅快捷：浅灰底纯文字行，选中档仅加深字重与底色，不做药丸 */
+.aspect-row {
+  display: flex;
+  background: var(--bg-subtle);
+  border-radius: var(--radius-xs);
+  padding: var(--space-1);
+}
+
+.aspect-opt {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  padding: 6px 0;
+  border-radius: calc(var(--radius-xs) - 2px);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.aspect-opt:hover {
+  color: var(--text-primary);
+}
+
+.aspect-opt.active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.kbd-hint {
+  font-size: 10.5px;
+  font-weight: 400;
+  opacity: 0.65;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-left: 6px;
 }
 
 .form-grid-2 {

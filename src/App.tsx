@@ -42,7 +42,7 @@ type TabKey = "inbox" | "studio" | "projects" | "library" | "hardware" | "settin
 type ThemeMode = "light" | "dark";
 
 const TAB_META: Record<TabKey, { title: string; subtitle: string }> = {
-  inbox: { title: "收件箱", subtitle: "Agent 提案审校与 LOA 放行边界" },
+  inbox: { title: "收件箱", subtitle: "智能体起草的提案，等你审看拍板" },
   studio: { title: "创作台", subtitle: "声明式 ComfyUI 配方与实时采样流" },
   projects: { title: "项目与画廊", subtitle: "分镜血缘追踪、1:1 像素对比与资产库" },
   library: { title: "配方与 LoRA", subtitle: "动态工作流注册中心与视觉化 LoRA 墙" },
@@ -614,6 +614,11 @@ export const App: React.FC = () => {
           recipes={recipes}
           fileURL={fileURL}
           onClose={() => setLightbox(null)}
+          onNavigateCandidate={(c) => {
+            setLightbox((prev) =>
+              prev ? { ...prev, path: c.path, title: c.title, asset: undefined } : null
+            );
+          }}
           onNavigateAsset={(nextAsset: Asset) => {
             setLightbox((prev) =>
               prev

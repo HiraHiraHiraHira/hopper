@@ -339,7 +339,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
               选择左侧条目查看详情并决定是否放行
             </div>
             <div className="caption muted" style={{ maxWidth: 420 }}>
-              Hopper 在 Agent 与 GPU 之间设置清晰的 LOA 审核边界：Agent 负责起草参数与工作流，你负责视觉审校与拍板执行。
+              智能体只负责起草参数与工作流，不会自己开跑；你看过、点头之后，才会真正执行。
             </div>
           </div>
         ) : (
