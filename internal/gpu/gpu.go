@@ -7,13 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
-	"unsafe"
 
 	"hopper/internal/comfy"
 	"hopper/internal/config"
@@ -21,11 +18,6 @@ import (
 	"hopper/internal/project"
 	"hopper/internal/runner"
 	"hopper/internal/workflow"
-)
-
-var (
-	kernel32               = syscall.NewLazyDLL("kernel32.dll")
-	procGetDiskFreeSpaceEx = kernel32.NewProc("GetDiskFreeSpaceExW")
 )
 
 type Status struct {
@@ -68,22 +60,16 @@ type ServiceState struct {
 }
 
 type TelemetrySnapshot struct {
-	Timestamp     int64          `json:"timestamp"`
-	GPU           Status         `json:"gpu"`
-	Processes     []Process      `json:"processes"`
-	Disks         []DiskInfo     `json:"disks"`
-	Services      []ServiceState `json:"services"`
-	ComfyOnline   bool           `json:"comfy_online"`
-	ActiveCount   int            `json:"active_count"`
-	PendingInbox  int            `json:"pending_inbox"`
-	QueuePending  int            `json:"queue_pending"`
-	QueueRunning  bool           `json:"queue_running"`
-}
-
-func hiddenCmd(name string, args ...string) *exec.Cmd {
-	cmd := exec.Command(name, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	return cmd
+	Timestamp    int64          `json:"timestamp"`
+	GPU          Status         `json:"gpu"`
+	Processes    []Process      `json:"processes"`
+	Disks        []DiskInfo     `json:"disks"`
+	Services     []ServiceState `json:"services"`
+	ComfyOnline  bool           `json:"comfy_online"`
+	ActiveCount  int            `json:"active_count"`
+	PendingInbox int            `json:"pending_inbox"`
+	QueuePending int            `json:"queue_pending"`
+	QueueRunning bool           `json:"queue_running"`
 }
 
 func findNvidiaSMI() string {
@@ -173,64 +159,6 @@ func QueryGPU(minFreeMiB int) (Status, []Process) {
 	return st, procs
 }
 
-// QueryDisks inspects existing fixed drives relevant to the active configuration (plus C:).
-func QueryDisks(cfg config.Config) []DiskInfo {
-	seen := map[string]bool{"C:": true}
-	addFromPath := func(p string) {
-		vol := strings.ToUpper(filepath.VolumeName(p))
-		if len(vol) == 2 && vol[1] == ':' {
-			seen[vol] = true
-		}
-	}
-	addFromPath(cfg.OutputDir)
-	for _, r := range cfg.ModelRoots {
-		addFromPath(r.Path)
-	}
-	for _, r := range cfg.GalleryRoots {
-		addFromPath(r.Path)
-	}
-	for _, d := range []string{"C:", "D:", "E:"} {
-		if _, err := os.Stat(d + `\`); err == nil {
-			seen[d] = true
-		}
-	}
-	drives := make([]string, 0, len(seen))
-	for k := range seen {
-		drives = append(drives, k)
-	}
-	sort.Strings(drives)
-
-	res := make([]DiskInfo, 0, len(drives))
-	for _, d := range drives {
-		ptr, err := syscall.UTF16PtrFromString(d + `\`)
-		if err != nil {
-			continue
-		}
-		var freeBytes, totalBytes, totalFree uint64
-		r1, _, _ := procGetDiskFreeSpaceEx.Call(
-			uintptr(unsafe.Pointer(ptr)),
-			uintptr(unsafe.Pointer(&freeBytes)),
-			uintptr(unsafe.Pointer(&totalBytes)),
-			uintptr(unsafe.Pointer(&totalFree)),
-		)
-		if r1 == 0 || totalBytes == 0 {
-			continue
-		}
-		const gib = 1024.0 * 1024.0 * 1024.0
-		tot := float64(totalBytes) / gib
-		free := float64(freeBytes) / gib
-		used := tot - free
-		res = append(res, DiskInfo{
-			Drive:    d,
-			TotalGiB: float64(int(tot*10)) / 10.0,
-			UsedGiB:  float64(int(used*10)) / 10.0,
-			FreeGiB:  float64(int(free*100)) / 100.0,
-			UsedPct:  float64(int((used/tot)*1000)) / 10.0,
-		})
-	}
-	return res
-}
-
 func TCPPortOpen(port int) bool {
 	if port <= 0 {
 		return false
@@ -241,25 +169,6 @@ func TCPPortOpen(port int) bool {
 	}
 	_ = conn.Close()
 	return true
-}
-
-func runningImageNames() map[string]bool {
-	out, err := hiddenCmd("tasklist", "/FO", "CSV", "/NH").Output()
-	m := make(map[string]bool)
-	if err != nil {
-		return m
-	}
-	for _, ln := range strings.Split(string(out), "\n") {
-		ln = strings.TrimSpace(ln)
-		if !strings.HasPrefix(ln, "\"") {
-			continue
-		}
-		end := strings.Index(ln[1:], "\"")
-		if end > 0 {
-			m[strings.ToLower(ln[1:1+end])] = true
-		}
-	}
-	return m
 }
 
 func QueryServices(specs []config.ServiceSpec) ([]ServiceState, int) {
@@ -300,36 +209,7 @@ func KillPID(pid int) error {
 	if pid <= 0 || pid == os.Getpid() {
 		return fmt.Errorf("invalid pid")
 	}
-	return hiddenCmd("taskkill", "/F", "/T", "/PID", strconv.Itoa(pid)).Run()
-}
-
-func killPortOwner(port int) {
-	if port <= 0 {
-		return
-	}
-	out, err := hiddenCmd("netstat", "-ano", "-p", "TCP").Output()
-	if err != nil {
-		return
-	}
-	target := fmt.Sprintf(":%d", port)
-	myPID := os.Getpid()
-	killed := map[int]bool{}
-	for _, ln := range strings.Split(string(out), "\n") {
-		if !strings.Contains(ln, "LISTENING") {
-			continue
-		}
-		fields := strings.Fields(ln)
-		if len(fields) < 5 {
-			continue
-		}
-		if strings.HasSuffix(fields[1], target) {
-			pid, err := strconv.Atoi(fields[len(fields)-1])
-			if err == nil && pid > 4 && pid != myPID && !killed[pid] {
-				killed[pid] = true
-				_ = KillPID(pid)
-			}
-		}
-	}
+	return killPID(pid)
 }
 
 func StopService(cfg config.Config, key string) error {
@@ -344,7 +224,7 @@ func StopService(cfg config.Config, key string) error {
 			killPortOwner(sp.Port)
 		}
 		for _, img := range sp.MatchNames {
-			_ = hiddenCmd("taskkill", "/F", "/T", "/IM", img).Run()
+			_ = killImage(img)
 		}
 		return nil
 	}
@@ -365,7 +245,7 @@ func ReleaseVRAM(cfg config.Config, excludeKey string) (Status, error) {
 			killPortOwner(sp.Port)
 		}
 		for _, img := range sp.MatchNames {
-			_ = hiddenCmd("taskkill", "/F", "/T", "/IM", img).Run()
+			_ = killImage(img)
 		}
 	}
 	time.Sleep(700 * time.Millisecond)
@@ -391,7 +271,7 @@ func StartService(cfg config.Config, key string, exclusive bool) error {
 		return fmt.Errorf("service %q has no launch_cmd configured", key)
 	}
 	cmd := exec.Command(target.LaunchCmd[0], target.LaunchCmd[1:]...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	hideWindow(cmd)
 	if target.WorkDir != "" {
 		cmd.Dir = target.WorkDir
 	}

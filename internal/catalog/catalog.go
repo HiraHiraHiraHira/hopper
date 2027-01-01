@@ -14,9 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
-	"unicode/utf16"
-	"unsafe"
 
 	"hopper/internal/config"
 )
@@ -31,18 +28,18 @@ type ModelEntry struct {
 }
 
 type LoraEntry struct {
-	Name         string   `json:"name"`
-	Rel          string   `json:"rel"`
-	ComfyName    string   `json:"comfy_name"`
-	Path         string   `json:"path"`
-	Root         string   `json:"root"`
-	SizeMB       float64  `json:"size_mb"`
-	Arch         string   `json:"arch"`
-	Dim          string   `json:"dim,omitempty"`
-	Strength     float64  `json:"strength"`
-	Triggers     []string `json:"triggers,omitempty"`
-	Summary      string   `json:"summary,omitempty"`
-	PreviewPath  string   `json:"preview_path,omitempty"`
+	Name        string   `json:"name"`
+	Rel         string   `json:"rel"`
+	ComfyName   string   `json:"comfy_name"`
+	Path        string   `json:"path"`
+	Root        string   `json:"root"`
+	SizeMB      float64  `json:"size_mb"`
+	Arch        string   `json:"arch"`
+	Dim         string   `json:"dim,omitempty"`
+	Strength    float64  `json:"strength"`
+	Triggers    []string `json:"triggers,omitempty"`
+	Summary     string   `json:"summary,omitempty"`
+	PreviewPath string   `json:"preview_path,omitempty"`
 }
 
 type CatalogSnapshot struct {
@@ -85,23 +82,9 @@ var (
 
 	stMetaMu    sync.RWMutex
 	stMetaCache = map[string][2]string{} // [arch, dim]
-
-	shell32             = syscall.NewLazyDLL("shell32.dll")
-	procSHFileOperation = shell32.NewProc("SHFileOperationW")
 )
 
-type shFileOpStructW struct {
-	hwnd                  uintptr
-	wFunc                 uint32
-	pFrom                 *uint16
-	pTo                   *uint16
-	fFlags                uint16
-	fAnyOperationsAborted int32
-	hNameMappings         uintptr
-	lpszProgressTitle     *uint16
-}
-
-// MoveToRecycleBin sends a file inside configured gallery/output roots to the Windows Recycle Bin.
+// MoveToRecycleBin sends a file inside configured gallery/output roots to the platform recycle bin / trash.
 func MoveToRecycleBin(rawPath string, allowedRoots []string) error {
 	clean, err := filepath.Abs(filepath.Clean(rawPath))
 	if err != nil {
@@ -117,7 +100,7 @@ func MoveToRecycleBin(rawPath string, allowedRoots []string) error {
 		if err != nil {
 			continue
 		}
-		if strings.HasPrefix(low, strings.ToLower(rAbs)+`\`) {
+		if strings.HasPrefix(low, strings.ToLower(rAbs)+string(filepath.Separator)) {
 			allowed = true
 			break
 		}
@@ -129,18 +112,7 @@ func MoveToRecycleBin(rawPath string, allowedRoots []string) error {
 	if err != nil || fi.IsDir() {
 		return fmt.Errorf("文件不存在或为目录")
 	}
-	u16 := utf16.Encode([]rune(clean))
-	u16 = append(u16, 0, 0)
-	op := shFileOpStructW{
-		wFunc:  3,
-		pFrom:  &u16[0],
-		fFlags: 0x0040 | 0x0010 | 0x0004,
-	}
-	ret, _, _ := procSHFileOperation.Call(uintptr(unsafe.Pointer(&op)))
-	if ret != 0 || op.fAnyOperationsAborted != 0 {
-		return fmt.Errorf("无法移入回收站 (code=%d)", ret)
-	}
-	return nil
+	return moveToRecycleBin(clean)
 }
 
 // ScanCatalog scans configured ModelRoots for checkpoints, diffusion models, and LoRAs in pure Go.

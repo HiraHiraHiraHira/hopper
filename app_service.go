@@ -8,12 +8,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -610,14 +608,10 @@ func (s *HopperService) PickMediaFile(kind string) (string, error) {
 	} else if kind == "json" {
 		filter = "ComfyUI Workflow JSON|*.json|All Files|*.*"
 	}
-	ps := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = '%s'; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }`, filter)
-	cmd := exec.Command("powershell", "-NoProfile", "-STA", "-Command", ps)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	out, err := cmd.Output()
+	picked, err := pickMediaFile(filter)
 	if err != nil {
 		return "", err
 	}
-	picked := strings.TrimSpace(string(out))
 	if picked != "" {
 		s.AllowSessionFiles([]string{picked})
 	}
@@ -646,26 +640,21 @@ func (s *HopperService) OpenPath(rawPath string) error {
 	if strings.TrimSpace(rawPath) == "" {
 		return nil
 	}
-	cmd := exec.Command("cmd.exe", "/c", "start", "", rawPath)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	return cmd.Start()
+	return openPath(rawPath)
 }
 
 func (s *HopperService) RevealInExplorer(rawPath string) error {
 	if strings.TrimSpace(rawPath) == "" {
 		return nil
 	}
-	cmd := exec.Command("explorer.exe", "/select,", rawPath)
-	return cmd.Start()
+	return revealInExplorer(rawPath)
 }
 
 func (s *HopperService) OpenURL(rawURL string) error {
 	if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
 		return fmt.Errorf("invalid url")
 	}
-	cmd := exec.Command("cmd.exe", "/c", "start", "", rawURL)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	return cmd.Start()
+	return openURL(rawURL)
 }
 
 func (s *HopperService) LaunchShortcut(key string) error {

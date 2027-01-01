@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"hopper/internal/config"
@@ -68,7 +67,7 @@ func Execute(ctx context.Context, spec config.RunnerSpec, params map[string]any,
 
 	t0 := time.Now()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	hideWindow(cmd)
 	if spec.WorkDir != "" {
 		cmd.Dir = spec.WorkDir
 	}

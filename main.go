@@ -8,38 +8,12 @@ import (
 	"net/http"
 	"os"
 	"sync/atomic"
-	"syscall"
 	"time"
-	"unsafe"
 
 	"github.com/egoist/mygo"
 
 	"hopper/internal/gpu"
 )
-
-const errorAlreadyExists syscall.Errno = 183
-
-var (
-	kernel32         = syscall.NewLazyDLL("kernel32.dll")
-	procCreateMutexW = kernel32.NewProc("CreateMutexW")
-	procCloseHandle  = kernel32.NewProc("CloseHandle")
-)
-
-func acquireSingleInstanceMutex() (syscall.Handle, bool) {
-	namePtr, err := syscall.UTF16PtrFromString(`Local\HopperStudioSingleInstance`)
-	if err != nil {
-		return 0, true
-	}
-	h, _, callErr := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(namePtr)))
-	if h == 0 {
-		return 0, true
-	}
-	if callErr == errorAlreadyExists {
-		_, _, _ = procCloseHandle.Call(h)
-		return 0, false
-	}
-	return syscall.Handle(h), true
-}
 
 func wakeExistingInstance(port int) {
 	if port <= 0 {
@@ -75,18 +49,14 @@ func main() {
 	port := svc.GetConfig().HTTPPort
 
 	if *captureOut == "" {
-		mutexHandle, acquired := acquireSingleInstanceMutex()
+		releaseMutex, acquired := acquireSingleInstanceMutex()
 		if !acquired {
 			if !*startInTray {
 				wakeExistingInstance(port)
 			}
 			os.Exit(0)
 		}
-		if mutexHandle != 0 {
-			defer func() {
-				_, _, _ = procCloseHandle.Call(uintptr(mutexHandle))
-			}()
-		}
+		defer releaseMutex()
 	}
 
 	if *captureOut == "" || !gpu.TCPPortOpen(port) {
