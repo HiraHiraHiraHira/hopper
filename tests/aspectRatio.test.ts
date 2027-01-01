@@ -78,3 +78,95 @@ test("当前比例标签：1024x1280 为 4:5，不假装选中 3:4", () => {
   assert.equal(matchAspectRatio(1024, 1280), null);
   assert.equal(currentRatioLabel(0, 1280), null);
 });
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// 真实配方回归：仓库内全部带 width/height 的配方 × 5 档画幅。
+// 曾经的缺陷：独立 clamp/对齐使 45 组合中 6 个比例漂移、高亮不闭环。
+interface DimField {
+  key: string;
+  default: number;
+  min?: number;
+  max?: number;
+  align_to?: number;
+}
+
+function loadRecipeDims(): { id: string; w: DimField; h: DimField }[] {
+  const recipesDir = path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "recipes"
+  );
+  const out: { id: string; w: DimField; h: DimField }[] = [];
+  for (const entry of fs.readdirSync(recipesDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const schemaPath = path.join(recipesDir, entry.name, "schema.json");
+    if (!fs.existsSync(schemaPath)) continue;
+    const fields: DimField[] = [];
+    const walk = (o: unknown): void => {
+      if (Array.isArray(o)) o.forEach(walk);
+      else if (o && typeof o === "object") {
+        const rec = o as Record<string, unknown>;
+        if (rec.key === "width" || rec.key === "height")
+          fields.push(rec as unknown as DimField);
+        Object.values(rec).forEach(walk);
+      }
+    };
+    walk(JSON.parse(fs.readFileSync(schemaPath, "utf8")));
+    const w = fields.find((f) => f.key === "width");
+    const h = fields.find((f) => f.key === "height");
+    if (w && h) out.push({ id: entry.name, w, h });
+  }
+  return out;
+}
+
+/** bounds+对齐网格内是否存在比例误差 <=2% 的点（无解判据）。 */
+function hasFeasiblePoint(
+  r: { w: number; h: number },
+  align: number,
+  wf: DimField,
+  hf: DimField
+): boolean {
+  const target = r.w / r.h;
+  for (let w = Math.ceil((wf.min ?? align) / align) * align; w <= (wf.max ?? 4096); w += align)
+    for (let h = Math.ceil((hf.min ?? align) / align) * align; h <= (hf.max ?? 4096); h += align)
+      if (Math.abs(w / h - target) / target <= 0.02) return true;
+  return false;
+}
+
+test("全部真实配方 × 5 档：比例达标、高亮闭环、点击有变化（无解须可证）", () => {
+  const recipes = loadRecipeDims();
+  assert.ok(recipes.length >= 9, `带宽高配方数=${recipes.length}`);
+  let combos = 0;
+  for (const { id, w: wf, h: hf } of recipes) {
+    const align = wf.align_to || hf.align_to || 16;
+    for (const r of ASPECT_RATIOS) {
+      combos++;
+      const out = fitAspectRatio(wf.default, hf.default, r, align, wf, hf)!;
+      const tag = `${id} ${wf.default}x${hf.default} 点${r.label} -> ${out.width}x${out.height}`;
+      assert.equal(out.width % align, 0, tag);
+      assert.equal(out.height % align, 0, tag);
+      if (wf.min !== undefined) assert.ok(out.width >= wf.min, tag);
+      if (wf.max !== undefined) assert.ok(out.width <= wf.max, tag);
+      if (hf.min !== undefined) assert.ok(out.height >= hf.min, tag);
+      if (hf.max !== undefined) assert.ok(out.height <= hf.max, tag);
+      const target = r.w / r.h;
+      const err = Math.abs(out.width / out.height - target) / target;
+      if (hasFeasiblePoint(r, align, wf, hf)) {
+        assert.ok(err <= 0.02, `${tag} 比例误差=${(err * 100).toFixed(1)}%`);
+        assert.equal(matchAspectRatio(out.width, out.height), r.label, tag);
+      } else {
+        // bounds 内不存在该比例：不假装选中，界面标注真实比例
+        assert.notEqual(matchAspectRatio(out.width, out.height), r.label, tag);
+      }
+      const unchanged = out.width === wf.default && out.height === hf.default;
+      if (unchanged) {
+        // 无变化只允许出现在本就已是该比例时
+        assert.equal(matchAspectRatio(wf.default, hf.default), r.label, tag);
+      }
+    }
+  }
+  assert.equal(combos, recipes.length * ASPECT_RATIOS.length);
+});

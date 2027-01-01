@@ -20,31 +20,29 @@ export interface DimensionBounds {
   max?: number;
 }
 
-function alignRound(value: number, align: number): number {
-  return Math.max(align, Math.round(value / align) * align);
-}
-
-function clampAligned(
-  value: number,
-  align: number,
-  bounds: DimensionBounds
-): number {
-  let v = alignRound(value, align);
-  if (bounds.min !== undefined && v < bounds.min) {
-    // 向上对齐到不小于 min 的第一个步进
-    v = Math.ceil(bounds.min / align) * align;
-  }
-  if (bounds.max !== undefined && v > bounds.max) {
-    // 向下对齐到不大于 max 的最后一个步进
-    v = Math.max(align, Math.floor(bounds.max / align) * align);
-  }
-  return v;
+/** 对齐网格上某维度可取的最小/最大步进值（已夹进 bounds）。 */
+function gridRange(
+  step: number,
+  bounds: DimensionBounds,
+  fallbackMax: number
+): { lo: number; hi: number } {
+  const lo = Math.max(step, Math.ceil((bounds.min ?? step) / step) * step);
+  const hi = Math.max(
+    lo,
+    Math.floor((bounds.max ?? fallbackMax) / step) * step
+  );
+  return { lo, hi };
 }
 
 /**
- * 把当前宽高换算到目标比例：总像素（w*h）保持接近当前值，
- * 结果对齐到 align 的倍数（模型友好的步进，如 16/32/64），
- * 并夹在字段各自的 min/max 内。
+ * 把当前宽高换算到目标比例。
+ *
+ * 不能先按总像素换算再对宽高独立 clamp/对齐：边界或粗步进一旦生效，
+ * 比例就会漂移（真实配方上出现过点 9:16 得到 2:3、点 3:4 无变化）。
+ * 改为在对齐网格上搜索：枚举每个可取宽度，取最接近理想高度的对齐高度，
+ * 在满足 bounds 的候选里选比例误差 <=2%（matchAspectRatio 能认回、高亮闭环）
+ * 且总像素最接近当前值的；bounds 内不存在该比例时（如宽高上限卡死），
+ * 返回比例最接近的一组，界面用 currentRatioLabel 标注真实比例，不假装选中。
  * 当前宽高无效（<=0 或非有限）时返回 null，调用方保持原值不动。
  */
 export function fitAspectRatio(
@@ -70,10 +68,30 @@ export function fitAspectRatio(
   const r = ratio.w / ratio.h;
   const rawW = Math.sqrt(area * r);
   const rawH = area / rawW;
-  return {
-    width: clampAligned(rawW, step, wBounds),
-    height: clampAligned(rawH, step, hBounds),
-  };
+  // 无 max 时把搜索上限放在理想值 1.6 倍处，足够覆盖面积最接近的候选
+  const wRange = gridRange(step, wBounds, Math.max(rawW, curW) * 1.6);
+  const hRange = gridRange(step, hBounds, Math.max(rawH, curH) * 1.6);
+
+  let best: { width: number; height: number } | null = null;
+  let bestScore = Infinity;
+  for (let w = wRange.lo; w <= wRange.hi; w += step) {
+    const idealH = w / r;
+    const base = Math.round(idealH / step) * step;
+    for (const h of [base - step, base, base + step, hRange.lo, hRange.hi]) {
+      if (h < hRange.lo || h > hRange.hi) continue;
+      const ratioErr = Math.abs(w / h - r) / r;
+      const areaErr = Math.abs(Math.log((w * h) / area));
+      // 比例达标（<=2%）的候选优先按面积接近度选，比例误差作小惩罚；
+      // 无一达标时退化为比例误差最小（无解场景，界面标注真实比例）
+      const score =
+        ratioErr <= 0.02 ? areaErr + ratioErr * 2 : 10 + ratioErr + areaErr * 0.1;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { width: w, height: h };
+      }
+    }
+  }
+  return best;
 }
 
 /**

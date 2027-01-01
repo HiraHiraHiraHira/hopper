@@ -41,6 +41,7 @@ interface StudioViewProps {
   fileURL: (p: string) => string;
   onReloadRecipes: () => Promise<void>;
   onOpenLightbox: (path: string, title: string, kind: string) => void;
+  lightboxOpen?: boolean;
   onNotify: (msg: string) => void;
 }
 
@@ -98,6 +99,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   fileURL,
   onReloadRecipes,
   onOpenLightbox,
+  lightboxOpen,
   onNotify,
 }) => {
   const [mode, setMode] = useState<"recipe" | "runner">("recipe");
@@ -175,11 +177,13 @@ export const StudioView: React.FC<StudioViewProps> = ({
     onNotify(`已提交至 ComfyUI 队列：${activeRecipe.schema.name}`);
   };
 
-  // Ctrl+Enter 提交运行（组合键在输入框聚焦时也放行）
+  // Ctrl+Enter 提交运行（组合键在输入框聚焦时也放行）。
+  // 守卫：长按 repeat 不重复提交；灯箱打开时不背景入队；运行中不重复提交。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
+        if (e.repeat || lightboxOpen || queue.running) return;
         void handleRun();
       }
     };

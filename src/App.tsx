@@ -474,6 +474,7 @@ export const App: React.FC = () => {
               onOpenLightbox={(path, title, kind) =>
                 setLightbox({ path, title, kind })
               }
+              lightboxOpen={!!lightbox}
               onNotify={notify}
             />
           )}
