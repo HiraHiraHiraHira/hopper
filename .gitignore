@@ -21,3 +21,4 @@ state.db*
 Thumbs.db
 .vscode/
 .idea/
+.dsh-acl-recovery/
