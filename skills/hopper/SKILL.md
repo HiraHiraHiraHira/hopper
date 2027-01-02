@@ -9,7 +9,7 @@ Hopper separates **workflow execution** (ComfyUI + pluggable external CLI runner
 
 1. **CLI (`hopper`)** — headless, scriptable, `--json` ready
 2. **Native MCP stdio (`hopper mcp`)** — 15 structured tools for AI agents
-3. **Desktop Studio (`Hopper`)** — calm visual workbench, Inbox, and Storyboard Lineage Board
+3. **Desktop Studio (`Hopper`)** — calm visual workbench ([`DESIGN.md`](../../DESIGN.md)), darkroom lightbox, drag-and-drop asset preflight/import, native context menus, live `/object_info` dropdowns, Inbox, and Storyboard Lineage Board
 
 ## When to Push a Draft vs. Run Directly (LOA Boundary)
 
