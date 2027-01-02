@@ -56,6 +56,12 @@ func Execute(ctx context.Context, spec config.RunnerSpec, params map[string]any,
 	}
 	resolved["output_dir"] = outputDir
 
+	for _, f := range spec.Fields {
+		if f.Required && strings.TrimSpace(resolved[f.Key]) == "" {
+			return RunResult{RunnerID: spec.ID}, fmt.Errorf("runner %s missing required field %q", spec.ID, f.Key)
+		}
+	}
+
 	argv := make([]string, 0, len(spec.Command))
 	for _, part := range spec.Command {
 		sub := part

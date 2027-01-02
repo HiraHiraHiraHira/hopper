@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -97,6 +97,7 @@ export const AssetImportModal: React.FC<AssetImportModalProps> = ({
   const [edits, setEdits] = useState<Record<string, ItemEditState>>({});
   const [trashSource, setTrashSource] = useState(false);
   const [runningAll, setRunningAll] = useState(false);
+  const conflictReqSeqRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     if (!open) {
@@ -137,16 +138,24 @@ export const AssetImportModal: React.FC<AssetImportModalProps> = ({
   }, [reports, edits]);
 
   const patchEdit = (path: string, patch: Partial<ItemEditState>) => {
-    setEdits((prev) => ({
-      ...prev,
-      [path]: { ...prev[path], ...patch },
-    }));
+    setEdits((prev) => {
+      if (!prev[path]) return prev;
+      return {
+        ...prev,
+        [path]: { ...prev[path], ...patch },
+      };
+    });
   };
 
   const updateDestAndCheckConflict = (rep: InspectReport, nextRoot: string, nextSubdir: string) => {
+    const seq = (conflictReqSeqRef.current[rep.path] ?? 0) + 1;
+    conflictReqSeqRef.current[rep.path] = seq;
     patchEdit(rep.path, { targetRoot: nextRoot, subdir: nextSubdir });
     HopperService.checkImportConflict(rep.path, nextRoot, nextSubdir, rep.filename)
-      .then((hasConflict) => patchEdit(rep.path, { conflict: Boolean(hasConflict) }))
+      .then((hasConflict) => {
+        if (conflictReqSeqRef.current[rep.path] !== seq) return;
+        patchEdit(rep.path, { conflict: Boolean(hasConflict) });
+      })
       .catch(() => {});
   };
 
