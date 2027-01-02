@@ -175,6 +175,20 @@ func InferSchema(id, name string, wf map[string]any) Schema {
 				Key: "seed", Label: "随机种子 (-1 随机)", Type: "integer",
 				NodeID: nid, InputKey: "noise_seed", Default: -1, Advanced: true,
 			})
+		case "CheckpointLoaderSimple":
+			if ckpt, ok := inp["ckpt_name"].(string); ok && ckpt != "" {
+				addField(FieldSpec{
+					Key: "checkpoint", Label: "底模 Checkpoint", Type: "string",
+					NodeID: nid, InputKey: "ckpt_name", Default: ckpt, Advanced: true,
+				})
+			}
+		case "UNETLoader", "UnetLoaderGGUF":
+			if unet, ok := inp["unet_name"].(string); ok && unet != "" {
+				addField(FieldSpec{
+					Key: "unet_name", Label: "扩散模型 (UNet / DiT)", Type: "string",
+					NodeID: nid, InputKey: "unet_name", Default: unet, Advanced: true,
+				})
+			}
 		case "BasicScheduler":
 			minStep, maxStep := 1.0, 60.0
 			if st, ok := toInt64(inp["steps"]); ok {

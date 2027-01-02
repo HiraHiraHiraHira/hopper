@@ -64,10 +64,11 @@ type Schema struct {
 
 // Recipe bundles a parsed Schema with its disk location and raw ComfyUI API workflow graph.
 type Recipe struct {
-	Schema      Schema         `json:"schema"`
-	Dir         string         `json:"dir"`
-	Source      string         `json:"source"` // "builtin" | "user"
-	WorkflowAPI map[string]any `json:"workflow_api,omitempty"`
+	Schema           Schema         `json:"schema"`
+	Dir              string         `json:"dir"`
+	Source           string         `json:"source"` // "builtin" | "user"
+	OverridesBuiltin bool           `json:"overrides_builtin,omitempty"`
+	WorkflowAPI      map[string]any `json:"workflow_api,omitempty"`
 }
 
 // StackedLoRA represents a single LoRA entry in a dynamic lora_stack field.

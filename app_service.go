@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"hopper/internal/config"
 	"hopper/internal/gpu"
 	"hopper/internal/inbox"
+	"hopper/internal/ingest"
 	"hopper/internal/project"
 	"hopper/internal/workflow"
 	"hopper/recipes"
@@ -41,6 +43,9 @@ type HopperService struct {
 
 	catalogCache *catalog.CatalogSnapshot
 	catalogAt    time.Time
+
+	objInfoCache *comfy.ObjectInfo
+	objInfoAt    time.Time
 
 	mainWin   *mygo.Window
 	flyoutWin *mygo.Window
@@ -130,6 +135,7 @@ func (s *HopperService) SaveConfig(next config.Config) (config.Config, error) {
 	s.mu.Lock()
 	s.cfg = reloaded
 	s.catalogCache = nil
+	s.objInfoCache = nil
 	s.mu.Unlock()
 	s.inboxStore.SetDir(reloaded.InboxDir)
 	s.projectStore.SetDir(reloaded.ProjectsDir)
@@ -250,6 +256,46 @@ func (s *HopperService) DeleteUserRecipe(id string) error {
 		return fmt.Errorf("用户配方不存在")
 	}
 	return os.RemoveAll(dir)
+}
+
+// RenameRecipe updates a recipe's display name and description.
+// For built-in recipes, it saves an upgrade-safe user override under ~/.hopper/recipes/<id>/.
+func (s *HopperService) RenameRecipe(id, newName, newDescription string) (workflow.Recipe, error) {
+	trimmedName := strings.TrimSpace(newName)
+	if trimmedName == "" {
+		return workflow.Recipe{}, fmt.Errorf("配方名称不能为空")
+	}
+	all := s.loadAllRecipesSlice()
+	for _, r := range all {
+		if r.Schema.ID == id {
+			sc := r.Schema
+			sc.Name = trimmedName
+			sc.Description = strings.TrimSpace(newDescription)
+			if sc.Author == "" || sc.Author == "builtin" {
+				sc.Author = "user"
+			}
+			saved, err := workflow.SaveRecipe(s.GetConfig().RecipesDir, sc, r.WorkflowAPI)
+			if err != nil {
+				return workflow.Recipe{}, err
+			}
+			if r.Source == "builtin" || r.OverridesBuiltin {
+				saved.OverridesBuiltin = true
+			}
+			return saved, nil
+		}
+	}
+	return workflow.Recipe{}, fmt.Errorf("未找到配方 %q", id)
+}
+
+// UpdateLoraMeta saves user-edited recommended strength, trigger words, and notes into ~/.hopper/user_lora_meta.json.
+func (s *HopperService) UpdateLoraMeta(rec catalog.UserLoraMetaRecord) error {
+	if err := catalog.SaveUserLoraMeta(rec); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.catalogCache = nil
+	s.mu.Unlock()
+	return nil
 }
 
 // --- Execution Queue ---
@@ -391,6 +437,18 @@ func (s *HopperService) CreateProject(slug, name, desc string) (project.Project,
 	return s.projectStore.Create(slug, name, desc)
 }
 
+func (s *HopperService) RenameProject(slug, name, desc string) (project.Project, error) {
+	return s.projectStore.Rename(slug, name, desc)
+}
+
+func (s *HopperService) DeleteProject(slug string) error {
+	return s.projectStore.Delete(slug)
+}
+
+func (s *HopperService) GetProjectFilePath(slug string) string {
+	return s.projectStore.FilePath(slug)
+}
+
 func (s *HopperService) AddProjectAsset(slug string, a project.Asset) (project.Asset, error) {
 	if a.Path != "" && a.Width == 0 {
 		if fi, err := os.Stat(a.Path); err == nil {
@@ -435,6 +493,197 @@ func (s *HopperService) GetCatalog(force bool) catalog.CatalogSnapshot {
 	s.catalogAt = time.Now()
 	s.mu.Unlock()
 	return snap
+}
+
+// --- ComfyUI /object_info Hydration & Asset Ingestion ---
+
+func (s *HopperService) GetComfyObjectInfo(force bool) comfy.ObjectInfo {
+	s.mu.RLock()
+	if !force && s.objInfoCache != nil && time.Since(s.objInfoAt) < 45*time.Second {
+		cached := *s.objInfoCache
+		s.mu.RUnlock()
+		return cached
+	}
+	s.mu.RUnlock()
+
+	cfg := s.GetConfig()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	oi, err := comfy.NewClient(cfg.ComfyURL).FetchObjectInfo(ctx)
+	if err != nil {
+		return comfy.ObjectInfo{Online: false, Nodes: map[string]comfy.NodeInfo{}}
+	}
+	s.mu.Lock()
+	s.objInfoCache = &oi
+	s.objInfoAt = time.Now()
+	s.mu.Unlock()
+	return oi
+}
+
+// GetRecipeFieldOptions hydrates dynamic dropdown choices for model/sampler fields in a recipe
+// using ComfyUI /object_info (with graceful offline fallback to scanned local model_roots).
+func (s *HopperService) GetRecipeFieldOptions(recipeID string, force bool) map[string][]string {
+	out := map[string][]string{}
+	recs := s.loadAllRecipesSlice()
+	var target *workflow.Recipe
+	for i := range recs {
+		if recs[i].Schema.ID == recipeID {
+			target = &recs[i]
+			break
+		}
+	}
+	if target == nil {
+		return out
+	}
+
+	oi := s.GetComfyObjectInfo(force)
+	var cat *catalog.CatalogSnapshot
+	getCat := func() catalog.CatalogSnapshot {
+		if cat == nil {
+			snap := s.GetCatalog(false)
+			cat = &snap
+		}
+		return *cat
+	}
+
+	for _, f := range target.Schema.Fields {
+		if f.NodeID == "" || f.InputKey == "" {
+			continue
+		}
+		if f.Type == "textarea" || f.Type == "integer" || f.Type == "number" || f.Type == "slider" || f.Type == "boolean" || f.Type == "image" || f.Type == "lora_stack" {
+			continue
+		}
+		nodeRaw, ok := target.WorkflowAPI[f.NodeID]
+		if !ok {
+			continue
+		}
+		nodeMap, ok := nodeRaw.(map[string]any)
+		if !ok {
+			continue
+		}
+		classType, _ := nodeMap["class_type"].(string)
+		if classType == "" {
+			continue
+		}
+
+		opts := oi.InputOptions(classType, f.InputKey)
+		if len(opts) == 0 && !oi.Online {
+			// Offline graceful fallback from local catalog
+			snap := getCat()
+			switch f.InputKey {
+			case "ckpt_name":
+				for _, m := range snap.Models {
+					if m.Kind == "checkpoint" {
+						opts = append(opts, m.Name)
+					}
+				}
+			case "unet_name":
+				for _, m := range snap.Models {
+					if m.Kind == "diffusion" {
+						opts = append(opts, m.Name)
+					}
+				}
+			case "lora_name":
+				for _, lr := range snap.Loras {
+					opts = append(opts, lr.ComfyName)
+				}
+			}
+		}
+		if len(opts) > 0 {
+			out[f.Key] = opts
+		}
+	}
+	return out
+}
+
+// InspectAssets deterministically fingerprints and preflights one or more dropped/picked files
+// or wrapper folders containing models, LoRAs, or ComfyUI workflows.
+func (s *HopperService) InspectAssets(paths []string) ([]ingest.InspectReport, error) {
+	if len(paths) == 0 {
+		return []ingest.InspectReport{}, nil
+	}
+	expanded, err := ingest.ExpandAssetPaths(paths, 2)
+	if err != nil {
+		return []ingest.InspectReport{}, err
+	}
+	if len(expanded) == 0 {
+		return []ingest.InspectReport{}, fmt.Errorf("未在拖入的文件或目录中发现可导入的模型、LoRA 或工作流")
+	}
+	s.AllowSessionFiles(expanded)
+	cfg := s.GetConfig()
+	recs := s.loadAllRecipesSlice()
+	oi := s.GetComfyObjectInfo(false)
+
+	reports := make([]ingest.InspectReport, 0, len(expanded))
+	for _, p := range expanded {
+		rep, err := ingest.Inspect(cfg, recs, p, ingest.Options{
+			ObjectInfo:     &oi,
+			SkipComfyProbe: !oi.Online,
+		})
+		if err != nil {
+			return reports, err
+		}
+		reports = append(reports, rep)
+	}
+	return reports, nil
+}
+
+// ImportAsset executes an atomic copy/move import or workflow registration and refreshes caches.
+func (s *HopperService) ImportAsset(req ingest.ImportRequest) (ingest.ImportResult, error) {
+	cfg := s.GetConfig()
+	recs := s.loadAllRecipesSlice()
+	res, err := ingest.Import(cfg, recs, req)
+	if err != nil {
+		return res, err
+	}
+
+	// Remember chosen TargetRoot if import_root wasn't explicitly pinned yet
+	if strings.TrimSpace(req.TargetRoot) != "" && strings.TrimSpace(cfg.ImportRoot) == "" && res.Action != "registered_recipe" {
+		cfg.ImportRoot = filepath.Clean(req.TargetRoot)
+		if err := config.Save(cfg); err == nil {
+			s.mu.Lock()
+			s.cfg = cfg
+			s.mu.Unlock()
+		}
+	}
+
+	s.mu.Lock()
+	s.catalogCache = nil
+	s.objInfoCache = nil
+	s.mu.Unlock()
+	return res, nil
+}
+
+func (s *HopperService) PickAssetFiles() ([]string, error) {
+	filter := "Models, LoRAs & Workflows|*.safetensors;*.gguf;*.sft;*.pth;*.pt;*.json|All Files|*.*"
+	picked, err := pickAssetFiles(filter)
+	if err != nil {
+		return nil, err
+	}
+	if len(picked) > 0 {
+		s.AllowSessionFiles(picked)
+	}
+	return picked, nil
+}
+
+// CheckImportConflict checks live whether a target root + subdir + filename already exists on disk.
+func (s *HopperService) CheckImportConflict(sourcePath, targetRoot, subdir, filename string) bool {
+	if strings.TrimSpace(targetRoot) == "" || strings.TrimSpace(filename) == "" {
+		return false
+	}
+	cleanRoot := filepath.Clean(strings.TrimSpace(targetRoot))
+	dest := filepath.Join(cleanRoot, filepath.FromSlash(strings.TrimSpace(subdir)), filepath.Base(filename))
+	if rel, err := filepath.Rel(cleanRoot, dest); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	dstInfo, err := os.Stat(dest)
+	if err != nil {
+		return false
+	}
+	if srcInfo, sErr := os.Stat(strings.TrimSpace(sourcePath)); sErr == nil && os.SameFile(srcInfo, dstInfo) {
+		return false
+	}
+	return true
 }
 
 func (s *HopperService) GetGallery(rootFilter, kindFilter string, limit int) []catalog.GalleryItem {
@@ -607,6 +856,8 @@ func (s *HopperService) PickMediaFile(kind string) (string, error) {
 		filter = "Audio|*.wav;*.mp3;*.flac;*.ogg;*.m4a|All Files|*.*"
 	} else if kind == "json" {
 		filter = "ComfyUI Workflow JSON|*.json|All Files|*.*"
+	} else if kind == "asset" {
+		filter = "Models, LoRAs & Workflows|*.safetensors;*.gguf;*.sft;*.pth;*.pt;*.json|All Files|*.*"
 	}
 	picked, err := pickMediaFile(filter)
 	if err != nil {
@@ -687,6 +938,27 @@ func (s *HopperService) HideMainWindow() {
 	if mw != nil && !mw.IsDestroyed() {
 		mw.Hide()
 	}
+}
+
+// SetWindowButtonsTheme syncs native Windows frameless caption glyphs (─ □ ×)
+// with the surface underneath the top-right titlebar area (e.g. darkroom Lightbox in light app).
+func (s *HopperService) SetWindowButtonsTheme(theme string) {
+	s.mu.RLock()
+	mw := s.mainWin
+	s.mu.RUnlock()
+	if mw == nil || mw.IsDestroyed() {
+		return
+	}
+	var src mygo.ThemeSource
+	switch strings.ToLower(strings.TrimSpace(theme)) {
+	case "dark":
+		src = mygo.ThemeDark
+	case "light":
+		src = mygo.ThemeLight
+	default:
+		src = mygo.ThemeSystem
+	}
+	mw.SetWindowButtonsTheme(src)
 }
 
 func (s *HopperService) QuitApp() {

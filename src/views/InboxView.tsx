@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Bot,
   Check,
+  Copy,
   FileCode2,
   Inbox as InboxIcon,
   Play,
@@ -18,6 +19,7 @@ import {
   type Project,
   type Recipe,
 } from "../mygo";
+import type { ContextMenuItem } from "../components/ContextMenu";
 import { DynamicForm } from "../components/DynamicForm";
 
 interface InboxViewProps {
@@ -32,6 +34,7 @@ interface InboxViewProps {
     params?: Record<string, unknown>;
     projectSlug?: string;
   }) => void;
+  onOpenContextMenu: (e: React.MouseEvent, items: ContextMenuItem[]) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -50,6 +53,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
   fileURL,
   onRefresh,
   onOpenInStudio,
+  onOpenContextMenu,
   onNotify,
 }) => {
   const [filter, setFilter] = useState<"pending" | "all">("pending");
@@ -64,6 +68,16 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const [newPrompt, setNewPrompt] = useState("");
   const [newNote, setNewNote] = useState("");
   const [newProject, setNewProject] = useState("");
+  const [dynamicOptions, setDynamicOptions] = useState<Record<string, string[]>>({});
+
+  useEffect(() => {
+    if (!newOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setNewOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [newOpen]);
 
   useEffect(() => {
     if (!newRecipeID && recipes.length > 0) {
@@ -152,6 +166,24 @@ export const InboxView: React.FC<InboxViewProps> = ({
     if (!selected?.recipe_id) return null;
     return recipes.find((r) => r.schema.id === selected.recipe_id) || null;
   }, [selected, recipes]);
+
+  useEffect(() => {
+    if (!activeRecipe) {
+      setDynamicOptions({});
+      return;
+    }
+    let cancelled = false;
+    HopperService.getRecipeFieldOptions(activeRecipe.schema.id, false)
+      .then((opts) => {
+        if (!cancelled) setDynamicOptions(opts || {});
+      })
+      .catch(() => {
+        if (!cancelled) setDynamicOptions({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRecipe?.schema.id]);
 
   const handleApprove = async () => {
     if (!selected) return;
@@ -250,7 +282,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
               {validChecked.length > 0 && (
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <button
-                    className="btn primary sm"
+                    className="btn sm"
                     disabled={busy}
                     onClick={handleBatchApprove}
                   >
@@ -286,6 +318,63 @@ export const InboxView: React.FC<InboxViewProps> = ({
                 onClick={() => setSelectedID(it.id)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") setSelectedID(it.id);
+                }}
+                onContextMenu={(e) => {
+                  const menuItems: ContextMenuItem[] = [];
+                  if (it.status === "pending") {
+                    menuItems.push({
+                      label: it.kind === "recipe_proposal" ? "采纳此配方" : "放行生成",
+                      icon: it.kind === "recipe_proposal" ? <Check size={13} /> : <Play size={13} />,
+                      onSelect: async () => {
+                        await HopperService.approveInboxItem(it.id);
+                        await onRefresh();
+                        onNotify(it.kind === "recipe_proposal" ? "已采纳配方" : `已放行生成：${it.title}`);
+                      },
+                    });
+                    if (it.kind === "draft") {
+                      menuItems.push({
+                        label: "在创作台打开",
+                        icon: <ArrowUpRight size={13} />,
+                        onSelect: () =>
+                          onOpenInStudio({
+                            recipeID: it.recipe_id,
+                            params: it.params || {},
+                            projectSlug: it.project_slug,
+                          }),
+                      });
+                    }
+                    menuItems.push({
+                      label: "归档",
+                      icon: <Archive size={13} />,
+                      onSelect: async () => {
+                        await HopperService.dismissInboxItem(it.id);
+                        await onRefresh();
+                        onNotify("已归档");
+                      },
+                    });
+                  }
+                  menuItems.push(
+                    {
+                      label: "复制标题",
+                      icon: <Copy size={13} />,
+                      onSelect: () => {
+                        navigator.clipboard.writeText(it.title).catch(() => {});
+                        onNotify("已复制标题");
+                      },
+                    },
+                    { kind: "separator" },
+                    {
+                      label: "删除条目",
+                      icon: <Trash2 size={13} />,
+                      danger: true,
+                      onSelect: async () => {
+                        await HopperService.deleteInboxItem(it.id);
+                        await onRefresh();
+                        onNotify("已移除条目");
+                      },
+                    }
+                  );
+                  onOpenContextMenu(e, menuItems);
                 }}
               >
                 <div className="list-row-title">
@@ -490,6 +579,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
                     values={editParams}
                     onChange={setEditParams}
                     loras={loras}
+                    dynamicOptions={dynamicOptions}
                     fileURL={fileURL}
                     onNotify={onNotify}
                   />

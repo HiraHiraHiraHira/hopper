@@ -1,13 +1,18 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
+  Copy,
+  Eye,
   Film,
+  FolderOpen,
   FolderPlus,
   GitBranch,
   Image as ImageIcon,
   Music,
+  Pencil,
   Plus,
   Search,
   Star,
+  Trash2,
   Upload,
 } from "lucide-react";
 import {
@@ -16,6 +21,7 @@ import {
   type GalleryItem,
   type Project,
 } from "../mygo";
+import type { ContextMenuItem } from "../components/ContextMenu";
 import type { LightboxTarget } from "../components/LightboxModal";
 
 interface ProjectsViewProps {
@@ -25,6 +31,8 @@ interface ProjectsViewProps {
   onRefreshProjects: () => Promise<void>;
   onRefreshGallery: () => Promise<void>;
   onOpenLightbox: (target: LightboxTarget) => void;
+  onOpenContextMenu: (e: React.MouseEvent, items: ContextMenuItem[]) => void;
+  onRequestRenameProject: (project: Project) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -42,6 +50,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onRefreshProjects,
   onRefreshGallery,
   onOpenLightbox,
+  onOpenContextMenu,
+  onRequestRenameProject,
   onNotify,
 }) => {
   const [subMode, setSubMode] = useState<"projects" | "gallery">("projects");
@@ -54,6 +64,15 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
+
+  useEffect(() => {
+    if (!createOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCreateOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [createOpen]);
 
   const activeProject = useMemo(() => {
     return projects.find((p) => p.slug === activeSlug) || projects[0] || null;
@@ -113,15 +132,16 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     }
   };
 
-  const handleImportRef = async () => {
-    if (!activeProject) {
+  const handleImportRefFor = async (targetSlug?: string) => {
+    const slug = targetSlug || activeProject?.slug;
+    if (!slug) {
       onNotify("请先创建一个项目");
       return;
     }
     try {
       const picked = await HopperService.pickMediaFile("image");
       if (!picked) return;
-      await HopperService.addProjectAsset(activeProject.slug, {
+      await HopperService.addProjectAsset(slug, {
         id: "",
         kind: "reference",
         path: picked,
@@ -136,6 +156,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     } catch (e) {
       onNotify(String(e));
     }
+  };
+
+  const handleImportRef = () => {
+    void handleImportRefFor();
   };
 
   const compareCandidatesProject = useMemo(
@@ -213,6 +237,42 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   key={p.slug}
                   className={`filter-pill ${activeProject?.slug === p.slug ? "active" : ""}`}
                   onClick={() => setActiveSlug(p.slug)}
+                  onContextMenu={(e) =>
+                    onOpenContextMenu(e, [
+                      {
+                        label: "重命名 / 编辑说明",
+                        icon: <Pencil size={13} />,
+                        onSelect: () => onRequestRenameProject(p),
+                      },
+                      {
+                        label: "导入参考图到此项目",
+                        icon: <Upload size={13} />,
+                        onSelect: () => {
+                          setActiveSlug(p.slug);
+                          void handleImportRefFor(p.slug);
+                        },
+                      },
+                      {
+                        label: "在资源管理器中定位项目文件",
+                        icon: <FolderOpen size={13} />,
+                        onSelect: async () => {
+                          const fp = await HopperService.getProjectFilePath(p.slug);
+                          if (fp) await HopperService.revealInExplorer(fp);
+                        },
+                      },
+                      { kind: "separator" },
+                      {
+                        label: "删除项目（不删原图）",
+                        icon: <Trash2 size={13} />,
+                        danger: true,
+                        onSelect: async () => {
+                          await HopperService.deleteProject(p.slug);
+                          await onRefreshProjects();
+                          onNotify(`已删除项目「${p.name}」（原始媒体文件未删除）`);
+                        },
+                      },
+                    ])
+                  }
                 >
                   {p.name} · {p.assets?.length || 0}
                 </button>
@@ -273,6 +333,81 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       asset: a,
                       compareCandidates: compareCandidatesProject,
                     })
+                  }
+                  onContextMenu={(e) =>
+                    onOpenContextMenu(e, [
+                      {
+                        label: "在灯箱中查看",
+                        icon: <Eye size={13} />,
+                        onSelect: () =>
+                          onOpenLightbox({
+                            path: a.path,
+                            title: a.title,
+                            kind: a.kind,
+                            starred: a.starred,
+                            projectSlug: activeProject.slug,
+                            asset: a,
+                            compareCandidates: compareCandidatesProject,
+                          }),
+                      },
+                      {
+                        label: a.starred ? "取消精选" : "标为精选",
+                        icon: <Star size={13} />,
+                        onSelect: async () => {
+                          await HopperService.updateProjectAsset(
+                            activeProject.slug,
+                            a.id,
+                            a.stage,
+                            !a.starred,
+                            a.note || ""
+                          );
+                          await onRefreshProjects();
+                          onNotify(a.starred ? "已取消精选" : "已标为精选");
+                        },
+                      },
+                      { kind: "separator" },
+                      { kind: "header", label: "分镜阶段" },
+                      ...(["reference", "draft", "selected", "final"] as const).map((st) => ({
+                        label: STAGE_LABEL[st],
+                        active: a.stage === st,
+                        onSelect: async () => {
+                          await HopperService.updateProjectAsset(
+                            activeProject.slug,
+                            a.id,
+                            st,
+                            a.starred,
+                            a.note || ""
+                          );
+                          await onRefreshProjects();
+                          onNotify(`已移至「${STAGE_LABEL[st]}」`);
+                        },
+                      })),
+                      { kind: "separator" },
+                      {
+                        label: "在资源管理器中显示",
+                        icon: <FolderOpen size={13} />,
+                        onSelect: () => HopperService.revealInExplorer(a.path),
+                      },
+                      {
+                        label: "复制文件路径",
+                        icon: <Copy size={13} />,
+                        onSelect: () => {
+                          navigator.clipboard.writeText(a.path).catch(() => {});
+                          onNotify("已复制文件路径");
+                        },
+                      },
+                      { kind: "separator" },
+                      {
+                        label: "从分镜板移除（不删原图）",
+                        icon: <Trash2 size={13} />,
+                        danger: true,
+                        onSelect: async () => {
+                          await HopperService.removeProjectAsset(activeProject.slug, a.id);
+                          await onRefreshProjects();
+                          onNotify("已从分镜板移除（原文件未删）");
+                        },
+                      },
+                    ])
                   }
                 >
                   <div className="media-thumb-wrap">
@@ -359,6 +494,55 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     compareCandidates: compareCandidatesGallery,
                   })
                 }
+                onContextMenu={(e) =>
+                  onOpenContextMenu(e, [
+                    {
+                      label: "在灯箱中查看",
+                      icon: <Eye size={13} />,
+                      onSelect: () =>
+                        onOpenLightbox({
+                          path: g.path,
+                          title: g.name,
+                          kind: g.kind,
+                          starred: g.starred,
+                          compareCandidates: compareCandidatesGallery,
+                        }),
+                    },
+                    {
+                      label: g.starred ? "取消精选" : "标为精选",
+                      icon: <Star size={13} />,
+                      onSelect: async () => {
+                        const next = await HopperService.toggleFavorite(g.path);
+                        await onRefreshGallery();
+                        onNotify(next ? "已标为精选" : "已取消精选");
+                      },
+                    },
+                    {
+                      label: "在资源管理器中显示",
+                      icon: <FolderOpen size={13} />,
+                      onSelect: () => HopperService.revealInExplorer(g.path),
+                    },
+                    {
+                      label: "复制文件路径",
+                      icon: <Copy size={13} />,
+                      onSelect: () => {
+                        navigator.clipboard.writeText(g.path).catch(() => {});
+                        onNotify("已复制文件路径");
+                      },
+                    },
+                    { kind: "separator" },
+                    {
+                      label: "移入系统回收站",
+                      icon: <Trash2 size={13} />,
+                      danger: true,
+                      onSelect: async () => {
+                        await HopperService.moveToRecycleBin(g.path);
+                        await onRefreshGallery();
+                        onNotify("已安全移入系统回收站");
+                      },
+                    },
+                  ])
+                }
               >
                 <div className="media-thumb-wrap">
                   {g.kind === "video" ? (
@@ -411,9 +595,16 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 <div className="field-label">项目名称 *</div>
                 <input
                   className="input"
+                  autoFocus
                   placeholder="例如：秋冬电影感短片 · 01"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleCreateProject();
+                    }
+                  }}
                 />
               </div>
               <div>

@@ -137,6 +137,47 @@ func (s *Store) Get(slug string) (Project, error) {
 	return s.readLocked(slug)
 }
 
+func (s *Store) FilePath(slug string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.projectFile(slug)
+}
+
+func (s *Store) Rename(slug, name, description string) (Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := s.readLocked(slug)
+	if err != nil {
+		return Project{}, err
+	}
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return Project{}, fmt.Errorf("项目名称不能为空")
+	}
+	p.Name = trimmed
+	p.Description = strings.TrimSpace(description)
+	p.UpdatedAt = time.Now().Format(time.RFC3339)
+	if err := s.writeLocked(p); err != nil {
+		return Project{}, err
+	}
+	return p, nil
+}
+
+// Delete removes the project storyboard manifest directory without touching original media files on disk.
+func (s *Store) Delete(slug string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clean := sanitizeSlug(slug)
+	if clean == "" {
+		return fmt.Errorf("invalid project slug")
+	}
+	dir := filepath.Join(s.dir, clean)
+	if _, err := os.Stat(dir); err != nil {
+		return fmt.Errorf("项目不存在")
+	}
+	return os.RemoveAll(dir)
+}
+
 func (s *Store) AddAsset(slug string, a Asset) (Asset, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

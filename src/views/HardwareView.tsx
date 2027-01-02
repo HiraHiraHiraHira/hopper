@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import {
+  Copy,
   Cpu,
   ExternalLink,
   HardDrive,
@@ -11,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { HopperService, type TelemetrySnapshot } from "../mygo";
+import type { ContextMenuItem } from "../components/ContextMenu";
 import { Sparkline } from "../components/Sparkline";
 
 interface HardwareViewProps {
@@ -19,6 +21,7 @@ interface HardwareViewProps {
   tempHistory: number[];
   onRefresh: () => Promise<void>;
   onGoSettings: () => void;
+  onOpenContextMenu: (e: React.MouseEvent, items: ContextMenuItem[]) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -34,6 +37,7 @@ export const HardwareView: React.FC<HardwareViewProps> = ({
   tempHistory,
   onRefresh,
   onGoSettings,
+  onOpenContextMenu,
   onNotify,
 }) => {
   const [busyKey, setBusyKey] = useState<string>("");
@@ -226,7 +230,56 @@ export const HardwareView: React.FC<HardwareViewProps> = ({
             </div>
             <div className="engine-grid">
               {list.map((svc) => (
-                <div key={svc.key} className={`engine-card ${svc.running ? "running" : ""}`}>
+                <div
+                  key={svc.key}
+                  className={`engine-card ${svc.running ? "running" : ""}`}
+                  onContextMenu={(e) => {
+                    const items: ContextMenuItem[] = [];
+                    if (svc.running) {
+                      if (svc.url) {
+                        items.push(
+                          {
+                            label: "在浏览器中打开",
+                            icon: <ExternalLink size={13} />,
+                            onSelect: () => HopperService.openURL(svc.url!),
+                          },
+                          {
+                            label: "复制服务地址",
+                            icon: <Copy size={13} />,
+                            onSelect: () => {
+                              navigator.clipboard.writeText(svc.url!).catch(() => {});
+                              onNotify(`已复制：${svc.url}`);
+                            },
+                          }
+                        );
+                      }
+                      items.push(
+                        { kind: "separator" },
+                        {
+                          label: `停止 ${svc.name}`,
+                          icon: <Square size={12} />,
+                          danger: true,
+                          onSelect: async () => {
+                            await HopperService.stopService(svc.key);
+                            await onRefresh();
+                            onNotify(`已停止 ${svc.name}`);
+                          },
+                        }
+                      );
+                    } else {
+                      items.push({
+                        label: `启动 ${svc.name}`,
+                        icon: <Play size={13} />,
+                        onSelect: async () => {
+                          await HopperService.startService(svc.key, true);
+                          onNotify(`正在启动 ${svc.name}...`);
+                          setTimeout(onRefresh, 1800);
+                        },
+                      });
+                    }
+                    onOpenContextMenu(e, items);
+                  }}
+                >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
                     <div>
                       <div style={{ fontSize: 13.5, fontWeight: 600 }}>{svc.name}</div>

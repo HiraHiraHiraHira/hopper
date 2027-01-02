@@ -4,7 +4,7 @@
   "category": "image",
   "media_kind": "image",
   "arch": "SDXL",
-  "description": "经典 SDXL 胶片人像流水线，可在高级选项中切换任意本地 SDXL Checkpoint。",
+  "description": "经典 SDXL 胶片人像流水线，支持动态切换任意本地 SDXL 底模。",
   "tags": [
     "portrait",
     "film",
@@ -84,6 +84,14 @@
       "advanced": true
     },
     {
+      "key": "checkpoint",
+      "label": "SDXL Checkpoint",
+      "type": "string",
+      "node_id": "1",
+      "input_key": "ckpt_name",
+      "default": "XL-epicrealismXL_vxviLastfameRealism.safetensors"
+    },
+    {
       "key": "loras",
       "label": "叠挂 LoRA（最多 3 个）",
       "type": "lora_stack",
@@ -96,15 +104,6 @@
       "node_id": "6",
       "input_key": "seed",
       "default": -1,
-      "advanced": true
-    },
-    {
-      "key": "checkpoint",
-      "label": "SDXL Checkpoint",
-      "type": "string",
-      "node_id": "1",
-      "input_key": "ckpt_name",
-      "default": "XL-epicrealismXL_vxviLastfameRealism.safetensors",
       "advanced": true
     }
   ]

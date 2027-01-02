@@ -39,6 +39,7 @@ export interface Config {
   inbox_dir: string;
   projects_dir: string;
   extra_recipes_dirs?: string[];
+  import_root?: string;
   model_roots: ModelRoot[];
   lora_meta_files?: string[];
   gallery_roots: GalleryRoot[];
@@ -48,6 +49,14 @@ export interface Config {
   polish_endpoints: string[];
   http_port: number;
   theme: string;
+}
+
+export interface DependencyStatus {
+  role: string;
+  label: string;
+  status: string;
+  found_file?: string;
+  hint?: string;
 }
 
 export interface DiscoveryResult {
@@ -107,6 +116,65 @@ export interface GalleryItem {
 export interface GalleryRoot {
   label: string;
   path: string;
+}
+
+export interface ImportRequest {
+  source_path: string;
+  target_root?: string;
+  subdir?: string;
+  filename?: string;
+  conflict_policy?: string;
+  trash_source: boolean;
+  lora_meta?: UserLoraMetaRecord;
+  workflow_id?: string;
+  workflow_name?: string;
+  workflow_schema_json?: string;
+}
+
+export interface ImportResult {
+  ok: boolean;
+  action: string;
+  source_path: string;
+  dest_path?: string;
+  bytes_written?: number;
+  source_trashed: boolean;
+  recipe_id?: string;
+  lora_meta_saved: boolean;
+  message: string;
+  error?: string;
+}
+
+export interface InspectReport {
+  path: string;
+  filename: string;
+  ext: string;
+  size_bytes: number;
+  size_mb: number;
+  format: string;
+  kind: string;
+  arch: string;
+  adapter_format?: string;
+  confidence: string;
+  dtype?: string;
+  tensor_count?: number;
+  signals: string[];
+  metadata?: Record<string, string>;
+  suggested_dim?: string;
+  suggested_strength?: number;
+  suggested_triggers?: string[];
+  target_root?: string;
+  suggested_subdir?: string;
+  suggested_dest?: string;
+  conflict: boolean;
+  already_in_roots: boolean;
+  comfy_online: boolean;
+  dependencies: DependencyStatus[];
+  compatible_recipes: RecipeMatch[];
+  workflow?: WorkflowCheck;
+  status: string;
+  escalation_reason?: string;
+  ai_handoff_prompt?: string;
+  elapsed_ms: number;
 }
 
 export interface Item {
@@ -195,6 +263,21 @@ export interface ModelRoot {
   path: string;
 }
 
+export interface NodeInfo {
+  name: string;
+  inputs: Record<string, NodeInputSpec>;
+}
+
+export interface NodeInputSpec {
+  type?: string;
+  options?: string[];
+}
+
+export interface ObjectInfo {
+  online: boolean;
+  nodes: Record<string, NodeInfo>;
+}
+
 export interface PNGMetaInfo {
   found: boolean;
   model?: string;
@@ -237,7 +320,15 @@ export interface Recipe {
   schema: Schema;
   dir: string;
   source: string;
+  overrides_builtin?: boolean;
   workflow_api?: Record<string, unknown>;
+}
+
+export interface RecipeMatch {
+  id: string;
+  name: string;
+  arch?: string;
+  mode: string;
 }
 
 export interface RunnerField {
@@ -341,6 +432,37 @@ export interface TelemetrySnapshot {
   queue_running: boolean;
 }
 
+export interface UserLoraMetaRecord {
+  filename: string;
+  arch?: string;
+  recommended_strength?: number;
+  triggers?: string[];
+  summary?: string;
+  preview?: string;
+}
+
+export interface WorkflowCheck {
+  format: string;
+  node_count: number;
+  active_node_count: number;
+  bypassed_node_count: number;
+  missing_nodes: string[];
+  referenced_models: WorkflowModelRef[];
+  missing_models: WorkflowModelRef[];
+  can_direct_import: boolean;
+  inferred_schema?: Schema;
+  notes?: string[];
+}
+
+export interface WorkflowModelRef {
+  node_id: string;
+  node_type: string;
+  input_key: string;
+  filename: string;
+  found: boolean;
+  found_path?: string;
+}
+
 // ---- Services ----
 
 /** HopperService is the MyGo-bound Go backend shared by the desktop UI and local file server. */
@@ -357,8 +479,11 @@ export const HopperService = {
   /** AutoDetectEnvironment probes local ComfyUI, extra_model_paths.yaml, and local LLM endpoints. */
   autoDetectEnvironment: bind<[], DiscoveryResult>("HopperService.AutoDetectEnvironment", () => []),
   cancelJob: bind<[string], boolean>("HopperService.CancelJob", (jobID: string) => [jobID]),
+  /** CheckImportConflict checks live whether a target root + subdir + filename already exists on disk. */
+  checkImportConflict: bind<[string, string, string, string], boolean>("HopperService.CheckImportConflict", (sourcePath: string, targetRoot: string, subdir: string, filename: string) => [sourcePath, targetRoot, subdir, filename]),
   createProject: bind<[string, string, string], Project>("HopperService.CreateProject", (slug: string, name: string, desc: string) => [slug, name, desc]),
   deleteInboxItem: bind<[string], void>("HopperService.DeleteInboxItem", (id: string) => [id]),
+  deleteProject: bind<[string], void>("HopperService.DeleteProject", (slug: string) => [slug]),
   deleteUserRecipe: bind<[string], void>("HopperService.DeleteUserRecipe", (id: string) => [id]),
   /** DismissInboxBatch archives multiple inbox items at once. */
   dismissInboxBatch: bind<[string[]], number>("HopperService.DismissInboxBatch", (ids: string[]) => [ids]),
@@ -367,16 +492,30 @@ export const HopperService = {
   enqueueRunner: bind<[string, Record<string, unknown>, string, string, string], JobItem>("HopperService.EnqueueRunner", (runnerID: string, params: Record<string, unknown>, projectSlug: string, sourceAssetID: string, title: string) => [runnerID, params, projectSlug, sourceAssetID, title]),
   getAssetLineage: bind<[string, string], LineageInfo>("HopperService.GetAssetLineage", (slug: string, assetID: string) => [slug, assetID]),
   getCatalog: bind<[boolean], CatalogSnapshot>("HopperService.GetCatalog", (force: boolean) => [force]),
+  getComfyObjectInfo: bind<[boolean], ObjectInfo>("HopperService.GetComfyObjectInfo", (force: boolean) => [force]),
   getConfig: bind<[], Config>("HopperService.GetConfig", () => []),
   getConfigPath: bind<[], string>("HopperService.GetConfigPath", () => []),
   getFileURL: bind<[string], string>("HopperService.GetFileURL", (rawPath: string) => [rawPath]),
   getGallery: bind<[string, string, number], GalleryItem[]>("HopperService.GetGallery", (rootFilter: string, kindFilter: string, limit: number) => [rootFilter, kindFilter, limit]),
+  getProjectFilePath: bind<[string], string>("HopperService.GetProjectFilePath", (slug: string) => [slug]),
   getQueue: bind<[], QueueSnapshot>("HopperService.GetQueue", () => []),
+  /**
+   * GetRecipeFieldOptions hydrates dynamic dropdown choices for model/sampler fields in a recipe
+   * using ComfyUI /object_info (with graceful offline fallback to scanned local model_roots).
+   */
+  getRecipeFieldOptions: bind<[string, boolean], Record<string, string[]>>("HopperService.GetRecipeFieldOptions", (recipeID: string, force: boolean) => [recipeID, force]),
   getRecipes: bind<[], Recipe[]>("HopperService.GetRecipes", () => []),
   getTelemetry: bind<[], TelemetrySnapshot>("HopperService.GetTelemetry", () => []),
   hideMainWindow: bind<[], void>("HopperService.HideMainWindow", () => []),
+  /** ImportAsset executes an atomic copy/move import or workflow registration and refreshes caches. */
+  importAsset: bind<[ImportRequest], ImportResult>("HopperService.ImportAsset", (req: ImportRequest) => [req]),
   importComfyWorkflow: bind<[string, string, string, string], Recipe>("HopperService.ImportComfyWorkflow", (id: string, name: string, rawWorkflowJSON: string, rawSchemaJSON: string) => [id, name, rawWorkflowJSON, rawSchemaJSON]),
   inferRecipeSchema: bind<[string, string, string], Schema>("HopperService.InferRecipeSchema", (id: string, name: string, rawWorkflowJSON: string) => [id, name, rawWorkflowJSON]),
+  /**
+   * InspectAssets deterministically fingerprints and preflights one or more dropped/picked files
+   * or wrapper folders containing models, LoRAs, or ComfyUI workflows.
+   */
+  inspectAssets: bind<[string[]], InspectReport[]>("HopperService.InspectAssets", (paths: string[]) => [paths]),
   killGPUProcess: bind<[number], void>("HopperService.KillGPUProcess", (pid: number) => [pid]),
   launchShortcut: bind<[string], void>("HopperService.LaunchShortcut", (key: string) => [key]),
   listInbox: bind<[string], Item[]>("HopperService.ListInbox", (status: string) => [status]),
@@ -385,6 +524,7 @@ export const HopperService = {
   openPath: bind<[string], void>("HopperService.OpenPath", (rawPath: string) => [rawPath]),
   openURL: bind<[string], void>("HopperService.OpenURL", (rawURL: string) => [rawURL]),
   parsePNGMetadata: bind<[string], PNGMetaInfo>("HopperService.ParsePNGMetadata", (rawPath: string) => [rawPath]),
+  pickAssetFiles: bind<[], string[]>("HopperService.PickAssetFiles", () => []),
   pickMediaFile: bind<[string], string>("HopperService.PickMediaFile", (kind: string) => [kind]),
   polishPrompt: bind<[string, string], string>("HopperService.PolishPrompt", (rawPrompt: string, style: string) => [rawPrompt, style]),
   pushInboxDraft: bind<[Item], Item>("HopperService.PushInboxDraft", (item: Item) => [item]),
@@ -393,14 +533,27 @@ export const HopperService = {
   refreshTelemetry: bind<[], TelemetrySnapshot>("HopperService.RefreshTelemetry", () => []),
   releaseVRAM: bind<[string], Status>("HopperService.ReleaseVRAM", (excludeKey: string) => [excludeKey]),
   removeProjectAsset: bind<[string, string], void>("HopperService.RemoveProjectAsset", (slug: string, assetID: string) => [slug, assetID]),
+  renameProject: bind<[string, string, string], Project>("HopperService.RenameProject", (slug: string, name: string, desc: string) => [slug, name, desc]),
+  /**
+   * RenameRecipe updates a recipe's display name and description.
+   * For built-in recipes, it saves an upgrade-safe user override under ~/.hopper/recipes/<id>/.
+   */
+  renameRecipe: bind<[string, string, string], Recipe>("HopperService.RenameRecipe", (id: string, newName: string, newDescription: string) => [id, newName, newDescription]),
   revealInExplorer: bind<[string], void>("HopperService.RevealInExplorer", (rawPath: string) => [rawPath]),
   saveConfig: bind<[Config], Config>("HopperService.SaveConfig", (next: Config) => [next]),
   saveRecipeVariant: bind<[string, string, string, Record<string, unknown>], Recipe>("HopperService.SaveRecipeVariant", (baseID: string, newID: string, newName: string, overrides: Record<string, unknown>) => [baseID, newID, newName, overrides]),
+  /**
+   * SetWindowButtonsTheme syncs native Windows frameless caption glyphs (─ □ ×)
+   * with the surface underneath the top-right titlebar area (e.g. darkroom Lightbox in light app).
+   */
+  setWindowButtonsTheme: bind<[string], void>("HopperService.SetWindowButtonsTheme", (theme: string) => [theme]),
   showMainWindow: bind<[], void>("HopperService.ShowMainWindow", () => []),
   startService: bind<[string, boolean], void>("HopperService.StartService", (key: string, exclusive: boolean) => [key, exclusive]),
   stopService: bind<[string], void>("HopperService.StopService", (key: string) => [key]),
   toggleFavorite: bind<[string], boolean>("HopperService.ToggleFavorite", (rawPath: string) => [rawPath]),
   updateInboxParams: bind<[string, Record<string, unknown>, string], Item>("HopperService.UpdateInboxParams", (id: string, params: Record<string, unknown>, projectSlug: string) => [id, params, projectSlug]),
+  /** UpdateLoraMeta saves user-edited recommended strength, trigger words, and notes into ~/.hopper/user_lora_meta.json. */
+  updateLoraMeta: bind<[UserLoraMetaRecord], void>("HopperService.UpdateLoraMeta", (rec: UserLoraMetaRecord) => [rec]),
   updateProjectAsset: bind<[string, string, string, boolean, string], Asset>("HopperService.UpdateProjectAsset", (slug: string, assetID: string, stage: string, starred: boolean, note: string) => [slug, assetID, stage, starred, note]),
 } as const;
 

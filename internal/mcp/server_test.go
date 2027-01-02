@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"hopper/internal/config"
@@ -53,7 +55,7 @@ func TestMCPHandshakeAndInboxTool(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"hopper_run_recipe", "hopper_run_runner", "hopper_release_vram", "hopper_push_draft"} {
+	for _, want := range []string{"hopper_run_recipe", "hopper_run_runner", "hopper_release_vram", "hopper_push_draft", "hopper_inspect_asset", "hopper_import_asset"} {
 		if !toolNames[want] {
 			t.Fatalf("expected tool %q in tools/list", want)
 		}
@@ -88,5 +90,41 @@ func TestMCPHandshakeAndInboxTool(t *testing.T) {
 	resMap, _ := badResp.Result.(map[string]any)
 	if isErr, _ := resMap["isError"].(bool); !isErr {
 		t.Fatalf("expected isError=true for unknown runner")
+	}
+
+	// Verify hopper_inspect_asset and hopper_import_asset on an API workflow JSON
+	wfPath := filepath.Join(tmp, "demo_flow.json")
+	wfBody := `{"1":{"class_type":"CheckpointLoaderSimple","inputs":{"ckpt_name":"demo.safetensors"}},"2":{"class_type":"CLIPTextEncode","inputs":{"text":"hi","clip":["1",1]}},"3":{"class_type":"KSampler","inputs":{"steps":20,"cfg":5,"positive":["2",0],"model":["1",0]}}}`
+	if err := os.WriteFile(wfPath, []byte(wfBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inspectArgs, _ := json.Marshal(map[string]any{
+		"name":      "hopper_inspect_asset",
+		"arguments": map[string]any{"path": wfPath, "skip_comfy_probe": true},
+	})
+	inspResp := eng.Handle(rpcRequest{JSONRPC: "2.0", ID: 5, Method: "tools/call", Params: inspectArgs})
+	if inspResp.Error != nil {
+		t.Fatalf("hopper_inspect_asset error: %+v", inspResp.Error)
+	}
+	inspRes, _ := inspResp.Result.(map[string]any)
+	if isErr, _ := inspRes["isError"].(bool); isErr {
+		t.Fatalf("expected hopper_inspect_asset to succeed: %+v", inspRes)
+	}
+
+	importArgs, _ := json.Marshal(map[string]any{
+		"name": "hopper_import_asset",
+		"arguments": map[string]any{
+			"source_path":   wfPath,
+			"workflow_id":   "mcp-demo-flow",
+			"workflow_name": "MCP Demo Flow",
+		},
+	})
+	impResp := eng.Handle(rpcRequest{JSONRPC: "2.0", ID: 6, Method: "tools/call", Params: importArgs})
+	if impResp.Error != nil {
+		t.Fatalf("hopper_import_asset error: %+v", impResp.Error)
+	}
+	impRes, _ := impResp.Result.(map[string]any)
+	if isErr, _ := impRes["isError"].(bool); isErr {
+		t.Fatalf("expected hopper_import_asset to succeed: %+v", impRes)
 	}
 }

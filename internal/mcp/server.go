@@ -14,6 +14,7 @@ import (
 	"hopper/internal/config"
 	"hopper/internal/gpu"
 	"hopper/internal/inbox"
+	"hopper/internal/ingest"
 	"hopper/internal/project"
 	"hopper/internal/workflow"
 )
@@ -382,6 +383,81 @@ func (e *Engine) callTool(name string, args map[string]any) (any, bool) {
 		}
 		return map[string]any{"loras": out, "count": len(out)}, false
 
+	case "hopper_inspect_asset":
+		rawPath := strArg(args, "path")
+		if rawPath == "" {
+			return map[string]any{"error": "path is required"}, true
+		}
+		skipProbe, _ := args["skip_comfy_probe"].(bool)
+		expanded, err := ingest.ExpandAssetPaths([]string{rawPath}, 2)
+		if err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, true
+		}
+		if len(expanded) == 0 {
+			return map[string]any{"ok": false, "error": "no supported model, LoRA, or workflow files found"}, true
+		}
+		recs, _ := e.LoadRecipes()
+		if len(expanded) == 1 {
+			rep, err := ingest.Inspect(cfg, recs, expanded[0], ingest.Options{SkipComfyProbe: skipProbe})
+			if err != nil {
+				return map[string]any{"ok": false, "error": err.Error()}, true
+			}
+			return rep, false
+		}
+		reports := make([]ingest.InspectReport, 0, len(expanded))
+		for _, p := range expanded {
+			rep, err := ingest.Inspect(cfg, recs, p, ingest.Options{SkipComfyProbe: skipProbe})
+			if err != nil {
+				return map[string]any{"ok": false, "error": err.Error()}, true
+			}
+			reports = append(reports, rep)
+		}
+		return map[string]any{"reports": reports, "count": len(reports)}, false
+
+	case "hopper_import_asset":
+		srcPath := strArg(args, "source_path")
+		if srcPath == "" {
+			return map[string]any{"error": "source_path is required"}, true
+		}
+		trashSrc, _ := args["trash_source"].(bool)
+		req := ingest.ImportRequest{
+			SourcePath:     srcPath,
+			TargetRoot:     strArg(args, "target_root"),
+			Subdir:         strArg(args, "subdir"),
+			Filename:       strArg(args, "filename"),
+			ConflictPolicy: strOr(args, "conflict_policy", "abort"),
+			TrashSource:    trashSrc,
+			WorkflowID:     strArg(args, "workflow_id"),
+			WorkflowName:   strArg(args, "workflow_name"),
+		}
+		var lm catalog.UserLoraMetaRecord
+		hasMeta := false
+		if fl, ok := args["lora_strength"].(float64); ok && fl > 0 {
+			lm.Strength = fl
+			hasMeta = true
+		}
+		if sum := strArg(args, "lora_summary"); sum != "" {
+			lm.Summary = sum
+			hasMeta = true
+		}
+		if rawTrigs, ok := args["lora_triggers"].([]any); ok && len(rawTrigs) > 0 {
+			for _, x := range rawTrigs {
+				if s := strings.TrimSpace(fmt.Sprint(x)); s != "" {
+					lm.Triggers = append(lm.Triggers, s)
+				}
+			}
+			hasMeta = true
+		}
+		if hasMeta {
+			req.LoraMeta = &lm
+		}
+		recs, _ := e.LoadRecipes()
+		res, err := ingest.Import(cfg, recs, req)
+		if err != nil {
+			return res, true
+		}
+		return res, false
+
 	default:
 		return map[string]any{"error": "unknown tool: " + name}, true
 	}
@@ -548,6 +624,39 @@ func toolDefinitions() []toolDef {
 				"properties": map[string]any{
 					"arch":  map[string]any{"type": "string"},
 					"query": map[string]any{"type": "string"},
+				},
+			},
+		},
+		{
+			Name:        "hopper_inspect_asset",
+			Description: "Deterministically inspect a local .safetensors, .gguf, .pth, or ComfyUI workflow .json via header fingerprinting, ComfyUI /object_info dependency preflight, destination routing, and compatible recipe matching.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"path"},
+				"properties": map[string]any{
+					"path":             map[string]any{"type": "string", "description": "Absolute local file path to inspect."},
+					"skip_comfy_probe": map[string]any{"type": "boolean", "description": "Skip live ComfyUI /object_info query."},
+				},
+			},
+		},
+		{
+			Name:        "hopper_import_asset",
+			Description: "Safely import a local model/LoRA/VAE/TextEncoder into Hopper's configured model directory (atomic copy-first with optional Recycle Bin cleanup) or register a ComfyUI API workflow JSON as a Recipe.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"source_path"},
+				"properties": map[string]any{
+					"source_path":     map[string]any{"type": "string"},
+					"target_root":     map[string]any{"type": "string", "description": "Optional model root directory override."},
+					"subdir":          map[string]any{"type": "string", "description": "Optional subdirectory override (e.g. checkpoints, diffusion_models, loras/Krea-2)."},
+					"filename":        map[string]any{"type": "string", "description": "Optional destination filename override."},
+					"conflict_policy": map[string]any{"type": "string", "description": "abort (default) | skip | overwrite"},
+					"trash_source":    map[string]any{"type": "boolean", "description": "If true, move source to system Recycle Bin after verified copy (or atomic Rename on same volume)."},
+					"lora_strength":   map[string]any{"type": "number", "description": "Optional recommended LoRA strength saved to ~/.hopper/user_lora_meta.json."},
+					"lora_triggers":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"lora_summary":    map[string]any{"type": "string"},
+					"workflow_id":     map[string]any{"type": "string"},
+					"workflow_name":   map[string]any{"type": "string"},
 				},
 			},
 		},

@@ -85,4 +85,13 @@ func TestSaveRecipeAndVariant(t *testing.T) {
 	if err != nil || len(all) != 2 {
 		t.Fatalf("expected 2 loaded recipes, got %d (err=%v)", len(all), err)
 	}
+
+	// Verify MergeRecipes marks user override of builtin recipe cleanly
+	merged := MergeRecipes(
+		[]Recipe{{Schema: Schema{ID: "demo", Name: "Builtin Demo", Category: "image"}, Source: "builtin"}},
+		[]Recipe{{Schema: Schema{ID: "demo", Name: "Renamed Demo", Category: "image"}, Source: "user"}},
+	)
+	if len(merged) != 1 || merged[0].Schema.Name != "Renamed Demo" || !merged[0].OverridesBuiltin {
+		t.Fatalf("expected OverridesBuiltin=true on merged override, got %+v", merged)
+	}
 }

@@ -62,3 +62,38 @@ func TestParseHistoryOutputFiles_MixedTypesVideoAndAudio(t *testing.T) {
 		t.Fatalf("expected error status to surface execution error, got found=%v err=%v", found, err)
 	}
 }
+
+func TestParseObjectInfo_ClassicAndV3Combo(t *testing.T) {
+	raw := []byte(`{
+		"CheckpointLoaderSimple": {
+			"input": {
+				"required": {
+					"ckpt_name": [["NoobAI-XL-v1.1.safetensors", "nai4lite.safetensors"]]
+				}
+			}
+		},
+		"UNETLoader": {
+			"input": {
+				"required": {
+					"unet_name": ["COMBO", {"options": ["z_image_turbo_int8.safetensors", "krea2.safetensors"]}],
+					"weight_dtype": [["default", "fp8_e4m3fn"]]
+				}
+			}
+		}
+	}`)
+	oi, err := parseObjectInfo(raw)
+	if err != nil {
+		t.Fatalf("parseObjectInfo error: %v", err)
+	}
+	if !oi.Online || !oi.HasNode("CheckpointLoaderSimple") || oi.HasNode("MissingNode") {
+		t.Fatalf("unexpected HasNode state: %+v", oi)
+	}
+	ckpts := oi.InputOptions("CheckpointLoaderSimple", "ckpt_name")
+	if len(ckpts) != 2 || ckpts[1] != "nai4lite.safetensors" {
+		t.Fatalf("unexpected ckpt options: %+v", ckpts)
+	}
+	unets := oi.InputOptions("UNETLoader", "unet_name")
+	if len(unets) != 2 || unets[0] != "z_image_turbo_int8.safetensors" {
+		t.Fatalf("unexpected v3 combo unet options: %+v", unets)
+	}
+}

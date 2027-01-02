@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"sync/atomic"
 	"time"
@@ -43,12 +44,21 @@ func main() {
 	captureOut := flag.String("capture", "", "Capture rendered page PNG to path after load and exit")
 	captureTab := flag.String("tab", "inbox", "Initial tab when capturing screenshot")
 	captureTheme := flag.String("theme", "", "Theme override for capture (light|dark)")
+	captureInspect := flag.String("inspect", "", "Optional semicolon-separated asset paths to inspect during capture")
+	captureRecipe := flag.String("recipe", "", "Optional initial Studio recipe ID during capture")
+	captureAdvanced := flag.Bool("advanced", false, "Expand advanced Studio parameters during capture")
+	captureLightbox := flag.String("lightbox", "", "Optional file path to open in Lightbox during capture")
+	captureCompare := flag.String("compare", "", "Optional Lightbox compare mode during capture (split|side-by-side)")
+	captureCompareWith := flag.String("compare-with", "", "Optional second image path for Lightbox compare during capture")
+	captureInspector := flag.String("inspector", "1", "Whether Lightbox inspector is open during capture (0|1)")
+	captureQueue := flag.Bool("queue", false, "Open QueueDrawer during capture")
 	flag.Parse()
 
 	svc := NewHopperService()
 	port := svc.GetConfig().HTTPPort
 
-	if *captureOut == "" {
+	generating := os.Getenv("MYGO_GENERATE") != ""
+	if !generating && *captureOut == "" {
 		releaseMutex, acquired := acquireSingleInstanceMutex()
 		if !acquired {
 			if !*startInTray {
@@ -59,7 +69,7 @@ func main() {
 		defer releaseMutex()
 	}
 
-	if *captureOut == "" || !gpu.TCPPortOpen(port) {
+	if !generating && (*captureOut == "" || !gpu.TCPPortOpen(port)) {
 		svc.startLocalHTTPServer()
 	}
 	mygo.Bind(svc)
@@ -72,6 +82,36 @@ func main() {
 			initialURL = "/?tab=" + *captureTab
 			if *captureTheme != "" {
 				initialURL += "&theme=" + *captureTheme
+			}
+			if *captureInspect != "" {
+				initialURL += "&inspect=" + url.QueryEscape(*captureInspect)
+			}
+			if *captureRecipe != "" {
+				initialURL += "&recipe=" + url.QueryEscape(*captureRecipe)
+			}
+			if *captureAdvanced {
+				initialURL += "&advanced=1"
+			}
+			var captureAllow []string
+			if *captureLightbox != "" {
+				captureAllow = append(captureAllow, *captureLightbox)
+				initialURL += "&lightbox=" + url.QueryEscape(*captureLightbox)
+			}
+			if *captureCompareWith != "" {
+				captureAllow = append(captureAllow, *captureCompareWith)
+				initialURL += "&compareWith=" + url.QueryEscape(*captureCompareWith)
+			}
+			if len(captureAllow) > 0 {
+				svc.AllowSessionFiles(captureAllow)
+			}
+			if *captureCompare != "" {
+				initialURL += "&compare=" + url.QueryEscape(*captureCompare)
+			}
+			if *captureInspector == "0" {
+				initialURL += "&inspector=0"
+			}
+			if *captureQueue {
+				initialURL += "&queue=1"
 			}
 		}
 		win := mygo.NewWindow(mygo.WindowOptions{
@@ -96,6 +136,13 @@ func main() {
 			os.Exit(0)
 		}
 		svc.setWindows(win, doQuit)
+		if *captureOut != "" {
+			if *captureLightbox != "" || *captureTheme == "dark" {
+				win.SetWindowButtonsTheme(mygo.ThemeDark)
+			} else if *captureTheme == "light" {
+				win.SetWindowButtonsTheme(mygo.ThemeLight)
+			}
+		}
 
 		win.OnClose(func(e *mygo.CloseEvent) {
 			if !quitting.Load() {

@@ -57,6 +57,136 @@ func NewClient(baseURL string) *Client {
 	}
 }
 
+// NodeInputSpec describes one ComfyUI node input definition returned by /object_info.
+type NodeInputSpec struct {
+	Type    string   `json:"type,omitempty"`
+	Options []string `json:"options,omitempty"`
+}
+
+// NodeInfo describes a registered ComfyUI node class and its enumerated inputs.
+type NodeInfo struct {
+	Name   string                   `json:"name"`
+	Inputs map[string]NodeInputSpec `json:"inputs"`
+}
+
+// ObjectInfo holds parsed ComfyUI /object_info data for live form hydration & preflight checks.
+type ObjectInfo struct {
+	Online bool                `json:"online"`
+	Nodes  map[string]NodeInfo `json:"nodes"`
+}
+
+func (oi ObjectInfo) HasNode(classType string) bool {
+	if !oi.Online || oi.Nodes == nil {
+		return false
+	}
+	_, ok := oi.Nodes[classType]
+	return ok
+}
+
+func (oi ObjectInfo) InputOptions(classType, inputKey string) []string {
+	if !oi.Online || oi.Nodes == nil {
+		return nil
+	}
+	ni, ok := oi.Nodes[classType]
+	if !ok {
+		return nil
+	}
+	spec, ok := ni.Inputs[inputKey]
+	if !ok || len(spec.Options) == 0 {
+		return nil
+	}
+	out := make([]string, len(spec.Options))
+	copy(out, spec.Options)
+	return out
+}
+
+// FetchObjectInfo queries ComfyUI's /object_info endpoint to retrieve installed nodes and model lists.
+func (c *Client) FetchObjectInfo(ctx context.Context) (ObjectInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/object_info", nil)
+	if err != nil {
+		return ObjectInfo{}, err
+	}
+	cli := &http.Client{Timeout: 5 * time.Second}
+	resp, err := cli.Do(req)
+	if err != nil {
+		return ObjectInfo{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return ObjectInfo{}, fmt.Errorf("object_info HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return ObjectInfo{}, err
+	}
+	return parseObjectInfo(raw)
+}
+
+func parseObjectInfo(raw []byte) (ObjectInfo, error) {
+	var doc map[string]struct {
+		Input struct {
+			Required map[string][]json.RawMessage `json:"required"`
+			Optional map[string][]json.RawMessage `json:"optional"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return ObjectInfo{}, err
+	}
+	oi := ObjectInfo{
+		Online: true,
+		Nodes:  make(map[string]NodeInfo, len(doc)),
+	}
+	for className, entry := range doc {
+		ni := NodeInfo{
+			Name:   className,
+			Inputs: map[string]NodeInputSpec{},
+		}
+		parseGroup := func(group map[string][]json.RawMessage) {
+			for k, arr := range group {
+				if len(arr) == 0 {
+					continue
+				}
+				spec := parseNodeInputTuple(arr)
+				if spec.Type != "" || len(spec.Options) > 0 {
+					ni.Inputs[k] = spec
+				}
+			}
+		}
+		parseGroup(entry.Input.Required)
+		parseGroup(entry.Input.Optional)
+		oi.Nodes[className] = ni
+	}
+	return oi, nil
+}
+
+func parseNodeInputTuple(arr []json.RawMessage) NodeInputSpec {
+	var spec NodeInputSpec
+	if len(arr) == 0 {
+		return spec
+	}
+	// Classic ComfyUI format: [["a.safetensors", "b.safetensors"], {...}]
+	var list []string
+	if json.Unmarshal(arr[0], &list) == nil && len(list) > 0 {
+		spec.Type = "COMBO"
+		spec.Options = list
+		return spec
+	}
+	// Scalar type name: ["STRING", {...}] or ComfyUI v3 ["COMBO", {"options": ["a", "b"]}]
+	var typeName string
+	if json.Unmarshal(arr[0], &typeName) == nil {
+		spec.Type = typeName
+		if len(arr) >= 2 {
+			var meta struct {
+				Options []string `json:"options"`
+			}
+			if json.Unmarshal(arr[1], &meta) == nil && len(meta.Options) > 0 {
+				spec.Options = meta.Options
+			}
+		}
+	}
+	return spec
+}
+
 func (c *Client) Ping() bool {
 	cli := &http.Client{Timeout: 1500 * time.Millisecond}
 	resp, err := cli.Get(c.BaseURL + "/system_stats")

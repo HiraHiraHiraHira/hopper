@@ -8,7 +8,7 @@ description: Local-first creative studio & agent-native workflow queue for Comfy
 Hopper separates **workflow execution** (ComfyUI + pluggable external CLI runners) from **human creative curation** via three equal surfaces backed by one pure-Go engine with cross-process single-GPU locking (`Local\HopperGPUExecutionMutex`):
 
 1. **CLI (`hopper`)** — headless, scriptable, `--json` ready
-2. **Native MCP stdio (`hopper mcp`)** — 13 structured tools for AI agents
+2. **Native MCP stdio (`hopper mcp`)** — 15 structured tools for AI agents
 3. **Desktop Studio (`Hopper`)** — calm visual workbench, Inbox, and Storyboard Lineage Board
 
 ## When to Push a Draft vs. Run Directly (LOA Boundary)
@@ -54,11 +54,16 @@ hopper runner run seedvr2-7b --project autumn-lookbook --source-asset ast_xxx --
 
 # 7. Safely release VRAM after heavy runs (waits for active Hopper GPU lock)
 hopper vram release --json
+
+# 8. Fingerprint & preflight any local model / LoRA / workflow before importing
+hopper inspect "C:\path\to\model.safetensors" --json
+hopper import "C:\path\to\model.safetensors" --json
 ```
 
-## MCP Tools (`hopper mcp` — 13 tools)
+## MCP Tools (`hopper mcp` — 15 tools)
 
 - Discovery & Telemetry: `hopper_status`, `hopper_list_recipes`, `hopper_get_recipe`, `hopper_list_loras`
+- Asset Ingestion & Preflight: `hopper_inspect_asset`, `hopper_import_asset`
 - Human–Agent Handoff (LOA): `hopper_push_draft`, `hopper_list_inbox`, `hopper_register_recipe`
 - Execution & VRAM Control: `hopper_run_recipe` (supports `release_vram_after`), `hopper_run_runner`, `hopper_release_vram`
 - Storyboard & Lineage: `hopper_list_projects`, `hopper_create_project`, `hopper_list_assets`

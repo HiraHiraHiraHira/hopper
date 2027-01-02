@@ -115,9 +115,81 @@ func MoveToRecycleBin(rawPath string, allowedRoots []string) error {
 	return moveToRecycleBin(clean)
 }
 
+// TrashFile sends an explicitly user-confirmed regular file to the platform recycle bin / trash.
+func TrashFile(rawPath string) error {
+	clean, err := filepath.Abs(filepath.Clean(rawPath))
+	if err != nil {
+		return err
+	}
+	fi, err := os.Stat(clean)
+	if err != nil || fi.IsDir() {
+		return fmt.Errorf("文件不存在或为目录")
+	}
+	return moveToRecycleBin(clean)
+}
+
+// UserLoraMetaRecord stores Hopper-owned user metadata for an imported LoRA without mutating external JSONs.
+type UserLoraMetaRecord struct {
+	Filename string   `json:"filename"`
+	Arch     string   `json:"arch,omitempty"`
+	Strength float64  `json:"recommended_strength,omitempty"`
+	Triggers []string `json:"triggers,omitempty"`
+	Summary  string   `json:"summary,omitempty"`
+	Preview  string   `json:"preview,omitempty"`
+}
+
+// SaveUserLoraMeta atomically upserts one LoRA metadata entry into ~/.hopper/user_lora_meta.json.
+func SaveUserLoraMeta(rec UserLoraMetaRecord) error {
+	return saveUserLoraMeta(rec, true)
+}
+
+// SaveUserLoraMetaIfMissing writes default LoRA metadata only when no user-curated entry exists yet.
+func SaveUserLoraMetaIfMissing(rec UserLoraMetaRecord) error {
+	return saveUserLoraMeta(rec, false)
+}
+
+var userLoraMetaMu sync.Mutex
+
+func saveUserLoraMeta(rec UserLoraMetaRecord, overwrite bool) error {
+	fn := strings.TrimSpace(filepath.Base(rec.Filename))
+	if fn == "" || fn == "." || fn == ".." {
+		return fmt.Errorf("lora filename is required")
+	}
+	userLoraMetaMu.Lock()
+	defer userLoraMetaMu.Unlock()
+
+	rec.Filename = fn
+	path := config.UserLoraMetaPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	existing := map[string]UserLoraMetaRecord{}
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(raw, &existing)
+	}
+	key := strings.ToLower(fn)
+	if !overwrite {
+		if _, exists := existing[key]; exists {
+			return nil
+		}
+	}
+	existing[key] = rec
+	b, err := json.MarshalIndent(existing, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
 // ScanCatalog scans configured ModelRoots for checkpoints, diffusion models, and LoRAs in pure Go.
 func ScanCatalog(cfg config.Config) CatalogSnapshot {
-	metaLookup := loadLoraMetaLookup(cfg.LoraMetaFiles)
+	metaFiles := append([]string{}, cfg.LoraMetaFiles...)
+	metaFiles = append(metaFiles, config.UserLoraMetaPath())
+	metaLookup := loadLoraMetaLookup(metaFiles)
 	previewLookup := loadPreviewLookup(cfg.PreviewDir)
 
 	models := make([]ModelEntry, 0, 64)
@@ -268,7 +340,7 @@ func loadLoraMetaLookup(files []string) map[string]loraMetaRecord {
 					rec.Arch = v
 				}
 			}
-			for _, sk := range []string{"recommended_strength", "strength", "weight"} {
+			for _, sk := range []string{"recommended_strength", "recommended_weight", "strength", "weight"} {
 				if fl, ok := m[sk].(float64); ok && fl > 0 {
 					rec.Strength = fl
 					break

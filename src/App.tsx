@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowUpRight,
+  Copy,
   FolderKanban,
+  FolderOpen,
   Inbox,
   Layers,
   ListOrdered,
@@ -21,6 +23,7 @@ import {
   type CatalogSnapshot,
   type Config,
   type GalleryItem,
+  type InspectReport,
   type Item,
   type LoraEntry,
   type Project,
@@ -29,7 +32,16 @@ import {
   type TelemetrySnapshot,
 } from "./mygo";
 import { HopperLogo } from "./components/HopperLogo";
-import { LightboxModal, type LightboxTarget } from "./components/LightboxModal";
+import { AssetImportModal } from "./components/AssetImportModal";
+import { ContextMenu, type ContextMenuItem, type ContextMenuState } from "./components/ContextMenu";
+import { EditLoraModal, RenameProjectModal, RenameRecipeModal } from "./components/QuickEditModals";
+import {
+  LightboxModal,
+  type LightboxCompareMode,
+  type LightboxTarget,
+} from "./components/LightboxModal";
+import { partitionDroppedPaths } from "./utils/assetDrop";
+import { shouldAllowNativeContextMenu } from "./utils/contextMenu";
 import { defaultRecipeID, findRecipeForLoraArch } from "./utils/recipeMatch";
 import { InboxView } from "./views/InboxView";
 import { StudioView } from "./views/StudioView";
@@ -84,6 +96,55 @@ export const App: React.FC = () => {
   const [lightbox, setLightbox] = useState<LightboxTarget | null>(null);
   const [toast, setToast] = useState<string>("");
 
+  // Native-feel Context Menu & Quick Edit Modals
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
+  const [renamingRecipe, setRenamingRecipe] = useState<Recipe | null>(null);
+  const [editingLora, setEditingLora] = useState<LoraEntry | null>(null);
+  const [renamingProject, setRenamingProject] = useState<Project | null>(null);
+
+  const openContextMenu = useCallback((e: React.MouseEvent, items: ContextMenuItem[]) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!items || items.length === 0) return;
+    setCtxMenu({ x: e.clientX, y: e.clientY, items });
+  }, []);
+
+  // Suppress default WebView2 browser context menu (Back / Refresh / Save as / Print)
+  // everywhere except editable text inputs and active selectable-text selections.
+  useEffect(() => {
+    const onGlobalContextMenu = (e: MouseEvent) => {
+      if (e.defaultPrevented) return;
+      const sel = window.getSelection?.()?.toString() || "";
+      if (!shouldAllowNativeContextMenu(e.target as HTMLElement | null, sel)) {
+        e.preventDefault();
+        setCtxMenu(null);
+      }
+    };
+    window.addEventListener("contextmenu", onGlobalContextMenu);
+    return () => window.removeEventListener("contextmenu", onGlobalContextMenu);
+  }, []);
+
+  // Close queue drawer cleanly on Escape
+  useEffect(() => {
+    if (!queueOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setQueueOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [queueOpen]);
+
+  // Asset Ingestion Modal & Live Options Refresh Key
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const importModalOpenRef = useRef(false);
+  useEffect(() => {
+    importModalOpenRef.current = importModalOpen;
+  }, [importModalOpen]);
+  const [importReports, setImportReports] = useState<InspectReport[]>([]);
+  const [importLoading, setImportLoading] = useState(false);
+  const [manualWorkflowTrigger, setManualWorkflowTrigger] = useState(0);
+  const [optionsRefreshKey, setOptionsRefreshKey] = useState(0);
+
   const notify = useCallback((msg: string) => {
     setToast(msg);
   }, []);
@@ -107,7 +168,12 @@ export const App: React.FC = () => {
     const list = await HopperService.getRecipes();
     const next = list || [];
     setRecipes(next);
-    setStudioRecipeID((cur) => (cur && next.some((r) => r.schema.id === cur) ? cur : defaultRecipeID(next)));
+    const reqRecipe = new URLSearchParams(window.location.search).get("recipe");
+    setStudioRecipeID((cur) => {
+      if (cur && next.some((r) => r.schema.id === cur)) return cur;
+      if (reqRecipe && next.some((r) => r.schema.id === reqRecipe)) return reqRecipe;
+      return defaultRecipeID(next);
+    });
   }, []);
 
   const reloadInbox = useCallback(async () => {
@@ -134,6 +200,51 @@ export const App: React.FC = () => {
     const snap = await HopperService.refreshTelemetry();
     setTelemetry(snap);
   }, []);
+
+  const inspectAndOpenImport = useCallback(
+    async (paths: string[], append = false) => {
+      if (!paths || paths.length === 0) return;
+      setImportModalOpen(true);
+      setImportLoading(true);
+      try {
+        const reps = await HopperService.inspectAssets(paths);
+        setImportReports((prev) => {
+          if (!append) return reps || [];
+          const seen = new Set(prev.map((x) => x.path.toLowerCase()));
+          const merged = [...prev];
+          for (const r of reps || []) {
+            if (!seen.has(r.path.toLowerCase())) {
+              seen.add(r.path.toLowerCase());
+              merged.push(r);
+            }
+          }
+          return merged;
+        });
+      } catch (err) {
+        notify(`文件体检失败：${String(err)}`);
+      } finally {
+        setImportLoading(false);
+      }
+    },
+    [notify]
+  );
+
+  const handlePickAssets = useCallback(
+    async (append = false) => {
+      try {
+        const picked = await HopperService.pickAssetFiles();
+        if (picked && picked.length > 0) {
+          await inspectAndOpenImport(picked, append);
+        } else if (!append && !importModalOpen) {
+          setImportReports([]);
+          setImportModalOpen(true);
+        }
+      } catch (err) {
+        notify(String(err));
+      }
+    },
+    [inspectAndOpenImport, importModalOpen, notify]
+  );
 
   // Initial load & MyGo real-time event listeners
   useEffect(() => {
@@ -164,16 +275,27 @@ export const App: React.FC = () => {
       }
     });
     const offDrop = events.fileDrop.on((payload) => {
-      const first = payload.paths?.[0];
-      if (!first) return;
-      const base = first.split(/[\\/]/).pop() || first;
-      if (/\.(png|jpg|jpeg|webp)$/i.test(first)) {
+      const paths = payload.paths || [];
+      if (paths.length === 0) return;
+      const parts = partitionDroppedPaths(paths);
+      const assetCandidates = [...parts.assets, ...parts.folders];
+      if (assetCandidates.length > 0) {
+        void inspectAndOpenImport(assetCandidates, importModalOpenRef.current);
+        return;
+      }
+      if (parts.images.length > 0) {
+        const first = parts.images[0];
+        const base = first.split(/[\\/]/).pop() || first;
         setStudioValues((prev) => ({ ...prev, input_image: first }));
         notify(`已接收拖入图片：${base}`);
-      } else if (/\.(mp4|webm|mov|mkv)$/i.test(first)) {
+      } else if (parts.videos.length > 0) {
+        const first = parts.videos[0];
+        const base = first.split(/[\\/]/).pop() || first;
         setStudioValues((prev) => ({ ...prev, input_video: first }));
         notify(`已接收拖入视频：${base}`);
-      } else if (/\.(wav|mp3|flac|ogg|m4a)$/i.test(first)) {
+      } else if (parts.audios.length > 0) {
+        const first = parts.audios[0];
+        const base = first.split(/[\\/]/).pop() || first;
         setStudioValues((prev) => ({ ...prev, ref_audio: first }));
         notify(`已接收拖入音频：${base}`);
       }
@@ -183,7 +305,55 @@ export const App: React.FC = () => {
       offQueue();
       offDrop();
     };
-  }, [reloadRecipes, reloadInbox, reloadProjects, reloadGallery, reloadCatalog, notify]);
+  }, [reloadRecipes, reloadInbox, reloadProjects, reloadGallery, reloadCatalog, inspectAndOpenImport, notify]);
+
+  // Sync Windows frameless caption glyphs (─ □ ×) with the top-right surface theme
+  useEffect(() => {
+    HopperService.setWindowButtonsTheme(lightbox ? "dark" : theme).catch(() => {});
+  }, [theme, lightbox]);
+
+  // Support headless capture inspection & overlay preview via query params
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    const raw = sp.get("inspect");
+    if (raw) {
+      const list = raw
+        .split(";")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (list.length > 0) {
+        void inspectAndOpenImport(list, false);
+      }
+    }
+    if (sp.get("queue") === "1") {
+      setQueueOpen(true);
+    }
+    const lbPath = sp.get("lightbox");
+    if (lbPath) {
+      const compareWith = sp.get("compareWith") || "";
+      const cmpRaw = sp.get("compare");
+      const cmpMode: LightboxCompareMode =
+        cmpRaw === "split" || cmpRaw === "side-by-side" ? cmpRaw : "off";
+      const inspectorOpen = sp.get("inspector") !== "0";
+      const title = lbPath.split(/[\\/]/).pop() || "预览";
+      const compareCandidates: { path: string; title: string }[] = [{ path: lbPath, title }];
+      if (compareWith && compareWith.toLowerCase() !== lbPath.toLowerCase()) {
+        compareCandidates.push({
+          path: compareWith,
+          title: compareWith.split(/[\\/]/).pop() || "对照",
+        });
+      }
+      setLightbox({
+        path: lbPath,
+        title,
+        kind: "image",
+        compareCandidates,
+        initialCompareMode: cmpMode,
+        initialComparePath: compareWith || undefined,
+        initialInspectorOpen: inspectorOpen,
+      });
+    }
+  }, [inspectAndOpenImport]);
 
   const toggleTheme = () => {
     const next: ThemeMode = theme === "light" ? "dark" : "light";
@@ -348,6 +518,28 @@ export const App: React.FC = () => {
                   key={sc.key}
                   className="shortcut-link"
                   onClick={() => HopperService.launchShortcut(sc.key)}
+                  onContextMenu={(e) =>
+                    openContextMenu(e, [
+                      {
+                        label: `打开 ${sc.label}`,
+                        icon: <ArrowUpRight size={13} />,
+                        onSelect: () => HopperService.launchShortcut(sc.key),
+                      },
+                      {
+                        label: "在资源管理器中显示",
+                        icon: <FolderOpen size={13} />,
+                        onSelect: () => HopperService.revealInExplorer(sc.path),
+                      },
+                      {
+                        label: "复制路径",
+                        icon: <Copy size={13} />,
+                        onSelect: () => {
+                          navigator.clipboard.writeText(sc.path).catch(() => {});
+                          notify("已复制快捷路径");
+                        },
+                      },
+                    ])
+                  }
                 >
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {sc.label}
@@ -369,9 +561,11 @@ export const App: React.FC = () => {
           </div>
 
           <div className="topbar-actions">
+            {/* haystack: dropped onClick=() => setQueueOpen(true) | upgraded topbar queue button to toggle open/close */}
             <button
-              className="btn sm"
-              onClick={() => setQueueOpen(true)}
+              className={`btn sm ${queueOpen ? "active" : ""}`}
+              aria-pressed={queueOpen}
+              onClick={() => setQueueOpen((v) => !v)}
               title="查看单卡任务队列"
             >
               <ListOrdered size={13} />
@@ -432,6 +626,7 @@ export const App: React.FC = () => {
                 await reloadRecipes();
               }}
               onOpenInStudio={(opts) => openInStudio(opts)}
+              onOpenContextMenu={openContextMenu}
               onNotify={notify}
             />
           )}
@@ -470,11 +665,14 @@ export const App: React.FC = () => {
               sourceAssetID={studioSourceAssetID}
               onClearSourceAsset={() => setStudioSourceAssetID("")}
               fileURL={fileURL}
+              optionsRefreshKey={optionsRefreshKey}
               onReloadRecipes={reloadRecipes}
               onOpenLightbox={(path, title, kind) =>
                 setLightbox({ path, title, kind })
               }
               lightboxOpen={!!lightbox}
+              onOpenContextMenu={openContextMenu}
+              onRequestRenameRecipe={setRenamingRecipe}
               onNotify={notify}
             />
           )}
@@ -487,6 +685,8 @@ export const App: React.FC = () => {
               onRefreshProjects={reloadProjects}
               onRefreshGallery={reloadGallery}
               onOpenLightbox={setLightbox}
+              onOpenContextMenu={openContextMenu}
+              onRequestRenameProject={setRenamingProject}
               onNotify={notify}
             />
           )}
@@ -500,6 +700,14 @@ export const App: React.FC = () => {
               onRefreshCatalog={() => reloadCatalog(true)}
               onOpenRecipeInStudio={(id) => openInStudio({ recipeID: id })}
               onAttachLoraInStudio={attachLoraInStudio}
+              onOpenAssetImport={() => {
+                setImportReports([]);
+                setImportModalOpen(true);
+              }}
+              manualWorkflowTrigger={manualWorkflowTrigger}
+              onOpenContextMenu={openContextMenu}
+              onRequestRenameRecipe={setRenamingRecipe}
+              onRequestEditLora={setEditingLora}
               onNotify={notify}
             />
           )}
@@ -511,6 +719,7 @@ export const App: React.FC = () => {
               tempHistory={tempHistory}
               onRefresh={refreshTelemetry}
               onGoSettings={() => setTab("settings")}
+              onOpenContextMenu={openContextMenu}
               onNotify={notify}
             />
           )}
@@ -616,9 +825,26 @@ export const App: React.FC = () => {
           fileURL={fileURL}
           onClose={() => setLightbox(null)}
           onNavigateCandidate={(c) => {
-            setLightbox((prev) =>
-              prev ? { ...prev, path: c.path, title: c.title, asset: undefined } : null
-            );
+            setLightbox((prev) => {
+              if (!prev) return null;
+              const matchedAsset = prev.projectSlug
+                ? projects
+                    .find((p) => p.slug === prev.projectSlug)
+                    ?.assets?.find((a) => a.path.toLowerCase() === c.path.toLowerCase())
+                : undefined;
+              const matchedGallery = !matchedAsset
+                ? gallery.find((g) => g.path.toLowerCase() === c.path.toLowerCase())
+                : undefined;
+              return {
+                ...prev,
+                path: c.path,
+                title: c.title,
+                starred: matchedAsset?.starred ?? matchedGallery?.starred ?? false,
+                asset: matchedAsset,
+                initialCompareMode: undefined,
+                initialComparePath: undefined,
+              };
+            });
           }}
           onNavigateAsset={(nextAsset: Asset) => {
             setLightbox((prev) =>
@@ -673,9 +899,75 @@ export const App: React.FC = () => {
             }
           }}
           onSendToStudio={(opts) => openInStudio(opts)}
+          onOpenContextMenu={openContextMenu}
           onNotify={notify}
         />
       )}
+
+      {/* Asset Import & Preflight Modal */}
+      <AssetImportModal
+        open={importModalOpen}
+        reports={importReports}
+        loading={importLoading}
+        config={config}
+        onClose={() => setImportModalOpen(false)}
+        onPickMore={() => handlePickAssets(importReports.length > 0)}
+        onOpenManualWorkflow={() => {
+          setTab("library");
+          setManualWorkflowTrigger((n) => n + 1);
+        }}
+        onImported={async () => {
+          await reloadCatalog(true);
+          await reloadRecipes();
+          HopperService.getConfig().then(setConfig).catch(() => {});
+          setOptionsRefreshKey((k) => k + 1);
+        }}
+        onUseInStudio={(recipeID, params) => {
+          openInStudio({ recipeID, params });
+          setOptionsRefreshKey((k) => k + 1);
+        }}
+        onNotify={notify}
+      />
+
+      {/* Native-Feel Context Menu & Quick Edit Modals */}
+      <ContextMenu menu={ctxMenu} dark={Boolean(lightbox)} onClose={() => setCtxMenu(null)} />
+
+      <RenameRecipeModal
+        recipe={renamingRecipe}
+        onClose={() => setRenamingRecipe(null)}
+        onSave={async (id, name, desc) => {
+          const saved = await HopperService.renameRecipe(id, name, desc);
+          await reloadRecipes();
+          notify(`已更新配方名称：${saved.schema.name}`);
+        }}
+      />
+
+      <EditLoraModal
+        lora={editingLora}
+        onClose={() => setEditingLora(null)}
+        onSave={async (lr, strength, triggers, summary) => {
+          const base = lr.path.split(/[\\/]/).pop() || lr.name;
+          await HopperService.updateLoraMeta({
+            filename: base,
+            arch: lr.arch !== "Other" ? lr.arch : undefined,
+            recommended_strength: strength,
+            triggers,
+            summary,
+          });
+          await reloadCatalog(true);
+          notify(`已更新 LoRA 信息：${lr.name}`);
+        }}
+      />
+
+      <RenameProjectModal
+        project={renamingProject}
+        onClose={() => setRenamingProject(null)}
+        onSave={async (slug, name, desc) => {
+          const updated = await HopperService.renameProject(slug, name, desc);
+          await reloadProjects();
+          notify(`已更新项目名称：${updated.name}`);
+        }}
+      />
 
       {/* Toast */}
       {toast && <div className="toast-bar">{toast}</div>}

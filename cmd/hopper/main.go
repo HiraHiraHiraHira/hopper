@@ -16,6 +16,7 @@ import (
 	"hopper/internal/config"
 	"hopper/internal/gpu"
 	"hopper/internal/inbox"
+	"hopper/internal/ingest"
 	"hopper/internal/mcp"
 	"hopper/internal/project"
 	"hopper/internal/workflow"
@@ -90,6 +91,8 @@ Usage:
   hopper projects create <slug> [--name <name>] [--desc <text>] [--json]
   hopper projects assets <slug> [--json]
   hopper loras list [--arch <arch>] [--query <text>] [--json]
+  hopper inspect <file...> [--offline] [--json]
+  hopper import <file> [--root <dir>] [--subdir <rel>] [--conflict abort|skip|overwrite] [--trash-source] [--json]
   hopper mcp
 `, version)
 }
@@ -193,6 +196,12 @@ func main() {
 
 	case "loras":
 		handleLoras(cfg, args)
+
+	case "inspect":
+		handleInspect(cfg, args)
+
+	case "import":
+		handleImport(cfg, args)
 
 	case "run":
 		handleRun(cfg, inboxStore, projStore, args)
@@ -691,4 +700,176 @@ func handleVRAM(cfg config.Config, args []string) {
 		return
 	}
 	fmt.Printf("VRAM released: %d / %d MiB used (free %d MiB, %d°C)\n", st.UsedMiB, st.TotalMiB, st.FreeMiB, st.TempC)
+}
+
+func handleInspect(cfg config.Config, args []string) {
+	fs := flag.NewFlagSet("inspect", flag.ExitOnError)
+	offline := fs.Bool("offline", false, "Skip live ComfyUI /object_info probe")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	// Separate positional file paths from flags so flags can appear before or after paths
+	var files []string
+	var flagArgs []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			flagArgs = append(flagArgs, a)
+		} else {
+			files = append(files, a)
+		}
+	}
+	_ = fs.Parse(flagArgs)
+	if len(files) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: hopper inspect <file...> [--offline] [--json]")
+		os.Exit(2)
+	}
+
+	expanded, err := ingest.ExpandAssetPaths(files, 2)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "inspect error: %v\n", err)
+		os.Exit(1)
+	}
+	if len(expanded) == 0 {
+		fmt.Fprintln(os.Stderr, "未在指定路径中发现可导入的模型、LoRA 或工作流文件")
+		os.Exit(1)
+	}
+
+	recs, _ := loadAllRecipes(cfg)
+	var sharedOI *comfy.ObjectInfo
+	if !*offline && strings.TrimSpace(cfg.ComfyURL) != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		if fetched, err := comfy.NewClient(cfg.ComfyURL).FetchObjectInfo(ctx); err == nil {
+			sharedOI = &fetched
+		}
+		cancel()
+	}
+
+	reports := make([]ingest.InspectReport, 0, len(expanded))
+	for _, p := range expanded {
+		rep, err := ingest.Inspect(cfg, recs, p, ingest.Options{
+			ObjectInfo:     sharedOI,
+			SkipComfyProbe: *offline || sharedOI == nil,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "inspect error (%s): %v\n", p, err)
+			os.Exit(1)
+		}
+		reports = append(reports, rep)
+	}
+
+	if *asJSON {
+		if len(reports) == 1 {
+			printJSON(reports[0])
+		} else {
+			printJSON(map[string]any{"reports": reports, "count": len(reports)})
+		}
+		return
+	}
+
+	for _, r := range reports {
+		fmt.Printf("%-36s | %-12s | %-14s | %-10s | %6.1f MB | %dms | %s\n",
+			r.Filename, r.Kind, r.Arch, r.Status, r.SizeMB, r.ElapsedMS, r.SuggestedSubdir)
+		if r.SuggestedDest != "" {
+			fmt.Printf("  dest: %s (conflict=%v)\n", r.SuggestedDest, r.Conflict)
+		}
+		if r.EscalationReason != "" {
+			fmt.Printf("  note: %s\n", r.EscalationReason)
+		}
+	}
+}
+
+func handleImport(cfg config.Config, args []string) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: hopper import <file> [--root <dir>] [--subdir <rel>] [--conflict abort|skip|overwrite] [--trash-source] [--strength 0.8] [--triggers a,b] [--summary text] [--id id] [--name name] [--json]")
+		os.Exit(2)
+	}
+	srcPath, flagArgs := splitImportArgs(args)
+	fs := flag.NewFlagSet("import", flag.ExitOnError)
+	root := fs.String("root", "", "Override target model root")
+	subdir := fs.String("subdir", "", "Override target subdirectory (e.g. checkpoints, loras/Krea-2)")
+	filename := fs.String("filename", "", "Optional target filename override")
+	conflict := fs.String("conflict", "abort", "Conflict policy: abort | skip | overwrite")
+	trashSource := fs.Bool("trash-source", false, "Move source file to system Recycle Bin/Trash after verified import (or instant Move on same volume)")
+	strength := fs.Float64("strength", 0, "Recommended LoRA strength")
+	triggers := fs.String("triggers", "", "Comma-separated LoRA trigger words")
+	summary := fs.String("summary", "", "Optional LoRA notes/summary")
+	wfID := fs.String("id", "", "Recipe ID when importing a workflow JSON")
+	wfName := fs.String("name", "", "Recipe display name when importing a workflow JSON")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	_ = fs.Parse(flagArgs)
+
+	if srcPath == "" {
+		fmt.Fprintln(os.Stderr, "missing source file path")
+		os.Exit(2)
+	}
+
+	req := ingest.ImportRequest{
+		SourcePath:     srcPath,
+		TargetRoot:     *root,
+		Subdir:         *subdir,
+		Filename:       *filename,
+		ConflictPolicy: *conflict,
+		TrashSource:    *trashSource,
+		WorkflowID:     *wfID,
+		WorkflowName:   *wfName,
+	}
+	if *strength > 0 || strings.TrimSpace(*triggers) != "" || strings.TrimSpace(*summary) != "" {
+		var trigList []string
+		for _, t := range strings.Split(*triggers, ",") {
+			if s := strings.TrimSpace(t); s != "" {
+				trigList = append(trigList, s)
+			}
+		}
+		req.LoraMeta = &catalog.UserLoraMetaRecord{
+			Strength: *strength,
+			Triggers: trigList,
+			Summary:  strings.TrimSpace(*summary),
+		}
+	}
+
+	recs, _ := loadAllRecipes(cfg)
+	res, err := ingest.Import(cfg, recs, req)
+	if *asJSON {
+		printJSON(res)
+		if err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "import failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println(res.Message)
+}
+
+var importValueFlags = map[string]bool{
+	"root":     true,
+	"subdir":   true,
+	"filename": true,
+	"conflict": true,
+	"strength": true,
+	"triggers": true,
+	"summary":  true,
+	"id":       true,
+	"name":     true,
+}
+
+func splitImportArgs(args []string) (srcPath string, flagArgs []string) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "-") && a != "-" {
+			flagArgs = append(flagArgs, a)
+			trimmed := strings.TrimLeft(a, "-")
+			if !strings.Contains(trimmed, "=") && importValueFlags[trimmed] && i+1 < len(args) {
+				i++
+				flagArgs = append(flagArgs, args[i])
+			}
+			continue
+		}
+		if srcPath == "" {
+			srcPath = a
+		} else {
+			flagArgs = append(flagArgs, a)
+		}
+	}
+	return srcPath, flagArgs
 }

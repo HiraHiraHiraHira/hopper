@@ -1,9 +1,14 @@
 import React, { useMemo, useState } from "react";
 import {
   ArrowUpRight,
+  Copy,
   FileCode2,
+  FolderOpen,
+  HardDriveDownload,
   Layers,
+  Pencil,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
@@ -15,6 +20,7 @@ import {
   type LoraEntry,
   type Recipe,
 } from "../mygo";
+import type { ContextMenuItem } from "../components/ContextMenu";
 
 interface LibraryViewProps {
   recipes: Recipe[];
@@ -24,6 +30,11 @@ interface LibraryViewProps {
   onRefreshCatalog: () => Promise<void>;
   onOpenRecipeInStudio: (recipeID: string) => void;
   onAttachLoraInStudio: (lora: LoraEntry) => void;
+  onOpenAssetImport: () => void;
+  manualWorkflowTrigger?: number;
+  onOpenContextMenu: (e: React.MouseEvent, items: ContextMenuItem[]) => void;
+  onRequestRenameRecipe: (recipe: Recipe) => void;
+  onRequestEditLora: (lora: LoraEntry) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -35,6 +46,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onRefreshCatalog,
   onOpenRecipeInStudio,
   onAttachLoraInStudio,
+  onOpenAssetImport,
+  manualWorkflowTrigger,
+  onOpenContextMenu,
+  onRequestRenameRecipe,
+  onRequestEditLora,
   onNotify,
 }) => {
   const [sub, setSub] = useState<"recipes" | "loras">("recipes");
@@ -48,6 +64,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [impName, setImpName] = useState("");
   const [impWorkflow, setImpWorkflow] = useState("");
   const [impSchema, setImpSchema] = useState("");
+
+  React.useEffect(() => {
+    if (manualWorkflowTrigger && manualWorkflowTrigger > 0) {
+      setImportOpen(true);
+    }
+  }, [manualWorkflowTrigger]);
 
   const arches = useMemo(() => {
     const s = new Set<string>();
@@ -177,10 +199,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
+          <button className="btn primary sm" onClick={onOpenAssetImport}>
+            <HardDriveDownload size={13} />
+            导入模型 / 工作流
+          </button>
           {sub === "recipes" && (
-            <button className="btn primary sm" onClick={() => setImportOpen(true)}>
+            <button className="btn sm" onClick={() => setImportOpen(true)}>
               <Plus size={13} />
-              导入 ComfyUI 工作流
+              粘贴 API JSON
             </button>
           )}
         </div>
@@ -189,7 +215,73 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {sub === "recipes" ? (
         <div className="engine-grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}>
           {filteredRecipes.map((r) => (
-            <div key={r.schema.id} className="engine-card">
+            <div
+              key={r.schema.id}
+              className="engine-card"
+              onContextMenu={(e) => {
+                const items: ContextMenuItem[] = [
+                  {
+                    label: "去创作台使用",
+                    icon: <ArrowUpRight size={13} />,
+                    onSelect: () => onOpenRecipeInStudio(r.schema.id),
+                  },
+                  {
+                    label: "重命名 / 编辑说明",
+                    icon: <Pencil size={13} />,
+                    onSelect: () => onRequestRenameRecipe(r),
+                  },
+                  {
+                    label: "查看 Schema",
+                    icon: <FileCode2 size={13} />,
+                    onSelect: () => setInspectRecipe(r),
+                  },
+                  {
+                    label: "复制配方 ID",
+                    icon: <Copy size={13} />,
+                    onSelect: () => {
+                      navigator.clipboard.writeText(r.schema.id).catch(() => {});
+                      onNotify(`已复制配方 ID：${r.schema.id}`);
+                    },
+                  },
+                ];
+                if (r.source === "user" && r.dir && !r.dir.startsWith("builtin:")) {
+                  items.push({
+                    label: "在资源管理器中打开目录",
+                    icon: <FolderOpen size={13} />,
+                    onSelect: () => HopperService.revealInExplorer(r.dir),
+                  });
+                }
+                if (r.overrides_builtin) {
+                  items.push(
+                    { kind: "separator" },
+                    {
+                      label: "恢复内置默认",
+                      icon: <RotateCcw size={13} />,
+                      onSelect: async () => {
+                        await HopperService.deleteUserRecipe(r.schema.id);
+                        await onReloadRecipes();
+                        onNotify(`已恢复内置默认：${r.schema.id}`);
+                      },
+                    }
+                  );
+                } else if (r.source === "user") {
+                  items.push(
+                    { kind: "separator" },
+                    {
+                      label: "删除自定义配方",
+                      icon: <Trash2 size={13} />,
+                      danger: true,
+                      onSelect: async () => {
+                        await HopperService.deleteUserRecipe(r.schema.id);
+                        await onReloadRecipes();
+                        onNotify(`已删除自定义配方：${r.schema.name}`);
+                      },
+                    }
+                  );
+                }
+                onOpenContextMenu(e, items);
+              }}
+            >
               <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
                 <div>
                   <div style={{ fontSize: 14, fontWeight: 600 }}>{r.schema.name}</div>
@@ -197,7 +289,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </div>
                 <div style={{ display: "flex", gap: 4 }}>
                   <span className="tag">{r.schema.arch || r.schema.category}</span>
-                  {r.source === "user" && <span className="tag accent">用户</span>}
+                  {r.source === "user" && !r.overrides_builtin && <span className="tag accent">用户</span>}
+                  {r.overrides_builtin && <span className="tag">已改名</span>}
                 </div>
               </div>
               <div className="caption" style={{ minHeight: 34 }}>
@@ -219,14 +312,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   {r.source === "user" && (
                     <button
                       className="btn ghost icon-only"
-                      title="删除自定义配方"
+                      title={r.overrides_builtin ? "恢复内置默认" : "删除自定义配方"}
                       onClick={async () => {
                         await HopperService.deleteUserRecipe(r.schema.id);
                         await onReloadRecipes();
-                        onNotify(`已删除自定义配方：${r.schema.name}`);
+                        onNotify(
+                          r.overrides_builtin
+                            ? `已恢复内置默认：${r.schema.id}`
+                            : `已删除自定义配方：${r.schema.name}`
+                        );
                       }}
                     >
-                      <Trash2 size={13} />
+                      {r.overrides_builtin ? <RotateCcw size={13} /> : <Trash2 size={13} />}
                     </button>
                   )}
                   <button
@@ -263,7 +360,52 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
           <div className="media-grid">
             {filteredLoras.map((lr) => (
-              <div key={lr.path} className="media-card" onClick={() => onAttachLoraInStudio(lr)}>
+              <div
+                key={lr.path}
+                className="media-card"
+                onClick={() => onAttachLoraInStudio(lr)}
+                onContextMenu={(e) => {
+                  const items: ContextMenuItem[] = [
+                    {
+                      label: "挂载到创作台",
+                      icon: <ArrowUpRight size={13} />,
+                      onSelect: () => onAttachLoraInStudio(lr),
+                    },
+                    {
+                      label: "编辑权重 / 触发词 / 备注",
+                      icon: <Pencil size={13} />,
+                      onSelect: () => onRequestEditLora(lr),
+                    },
+                  ];
+                  if (lr.triggers && lr.triggers.length > 0) {
+                    const trig = lr.triggers.join(", ");
+                    items.push({
+                      label: `复制触发词 (${trig.slice(0, 18)}${trig.length > 18 ? "…" : ""})`,
+                      icon: <Copy size={13} />,
+                      onSelect: () => {
+                        navigator.clipboard.writeText(trig).catch(() => {});
+                        onNotify(`已复制触发词：${trig}`);
+                      },
+                    });
+                  }
+                  items.push(
+                    {
+                      label: "复制模型名",
+                      icon: <Copy size={13} />,
+                      onSelect: () => {
+                        navigator.clipboard.writeText(lr.comfy_name).catch(() => {});
+                        onNotify(`已复制模型名：${lr.comfy_name}`);
+                      },
+                    },
+                    {
+                      label: "在资源管理器中显示",
+                      icon: <FolderOpen size={13} />,
+                      onSelect: () => HopperService.revealInExplorer(lr.path),
+                    }
+                  );
+                  onOpenContextMenu(e, items);
+                }}
+              >
                 <div className="media-thumb-wrap square">
                   {lr.preview_path ? (
                     <img src={fileURL(lr.preview_path)} alt={lr.name} loading="lazy" />
@@ -279,7 +421,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </div>
                 </div>
                 <div className="media-card-body">
-                  <div className="media-card-title" title={lr.name}>
+                  <div
+                    className="media-card-title"
+                    title={
+                      lr.triggers?.length
+                        ? `${lr.name}\n触发词: ${lr.triggers.join(", ")}${lr.summary ? `\n${lr.summary}` : ""}`
+                        : lr.summary || lr.name
+                    }
+                  >
                     {lr.name}
                   </div>
                   <div className="media-card-meta">

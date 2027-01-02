@@ -50,4 +50,15 @@ func TestProjectLineage(t *testing.T) {
 	if err != nil || len(stillLin.Children) != 1 || stillLin.Children[0].ID != video.ID {
 		t.Fatalf("expected still to have video child, got %+v", stillLin.Children)
 	}
+
+	renamed, err := store.Rename(proj.Slug, "Autumn Film 01", "Updated desc")
+	if err != nil || renamed.Name != "Autumn Film 01" || renamed.Description != "Updated desc" {
+		t.Fatalf("Rename failed: %+v err=%v", renamed, err)
+	}
+	if err := store.Delete(proj.Slug); err != nil {
+		t.Fatalf("Delete failed: %v", err)
+	}
+	if _, err := store.Get(proj.Slug); err == nil {
+		t.Fatalf("expected deleted project to be missing")
+	}
 }

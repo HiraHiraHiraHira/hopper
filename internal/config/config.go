@@ -84,6 +84,7 @@ type Config struct {
 	InboxDir         string         `json:"inbox_dir"`
 	ProjectsDir      string         `json:"projects_dir"`
 	ExtraRecipesDirs []string       `json:"extra_recipes_dirs,omitempty"`
+	ImportRoot       string         `json:"import_root,omitempty"`
 	ModelRoots       []ModelRoot    `json:"model_roots"`
 	LoraMetaFiles    []string       `json:"lora_meta_files,omitempty"`
 	GalleryRoots     []GalleryRoot  `json:"gallery_roots"`
@@ -110,6 +111,33 @@ func HomeDir() string {
 // ConfigPath returns the path to config.json.
 func ConfigPath() string {
 	return filepath.Join(HomeDir(), "config.json")
+}
+
+// UserLoraMetaPath returns the Hopper-owned sidecar metadata file for user-imported LoRAs.
+func UserLoraMetaPath() string {
+	return filepath.Join(HomeDir(), "user_lora_meta.json")
+}
+
+// ResolveImportRoot returns the preferred writable root directory for importing new models/LoRAs.
+func (c Config) ResolveImportRoot() string {
+	if r := strings.TrimSpace(c.ImportRoot); r != "" {
+		return filepath.Clean(r)
+	}
+	for _, mr := range c.ModelRoots {
+		p := strings.TrimSpace(mr.Path)
+		if p == "" {
+			continue
+		}
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			return filepath.Clean(p)
+		}
+	}
+	for _, mr := range c.ModelRoots {
+		if p := strings.TrimSpace(mr.Path); p != "" {
+			return filepath.Clean(p)
+		}
+	}
+	return ""
 }
 
 // Default returns a clean, portable zero-hardcode configuration.

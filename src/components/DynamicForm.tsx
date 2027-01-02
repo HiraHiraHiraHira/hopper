@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -7,6 +7,7 @@ import {
   Image as ImageIcon,
   Music,
   Plus,
+  RefreshCw,
   Sparkles,
   Trash2,
   Upload,
@@ -23,6 +24,7 @@ import {
   fitAspectRatio,
   matchAspectRatio,
 } from "../utils/aspectRatio";
+import { mergeDynamicOptions } from "../utils/fieldOptions";
 
 export interface StackedLoRA {
   name: string;
@@ -34,6 +36,8 @@ interface DynamicFormProps {
   values: Record<string, unknown>;
   onChange: (next: Record<string, unknown>) => void;
   loras: LoraEntry[];
+  dynamicOptions?: Record<string, string[]>;
+  onRefreshOptions?: () => void;
   fileURL: (p: string) => string;
   onNotify?: (msg: string) => void;
 }
@@ -88,13 +92,18 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
   values,
   onChange,
   loras,
+  dynamicOptions,
+  onRefreshOptions,
   fileURL,
   onNotify,
 }) => {
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(
+    () => new URLSearchParams(window.location.search).get("advanced") === "1"
+  );
   const [polishingKey, setPolishingKey] = useState<string | null>(null);
   const [loraPickerOpen, setLoraPickerOpen] = useState(false);
   const [loraSearch, setLoraSearch] = useState("");
+  const [manualKeys, setManualKeys] = useState<Record<string, boolean>>({});
 
   const { basicFields, advancedFields } = useMemo(() => {
     const basic: FieldSpec[] = [];
@@ -105,6 +114,21 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
     }
     return { basicFields: basic, advancedFields: adv };
   }, [schema]);
+
+  // Auto-expand advanced section when an explicit non-default override (e.g. imported checkpoint) is passed in
+  useEffect(() => {
+    const hasAdvOverride = advancedFields.some((f) => {
+      const v = values[f.key];
+      return v !== undefined && v !== "" && v !== f.default;
+    });
+    if (hasAdvOverride) {
+      setShowAdvanced(true);
+    }
+  }, [schema.id, values, advancedFields]);
+
+  useEffect(() => {
+    setManualKeys({});
+  }, [schema.id]);
 
   const setField = (key: string, val: unknown) => {
     onChange({ ...values, [key]: val });
@@ -447,17 +471,29 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
     }
 
     if (f.type === "select") {
+      const merged = mergeDynamicOptions(f, dynamicOptions?.[f.key], val);
       return (
         <div key={f.key}>
           <div className="field-label">
             <span>{f.label}</span>
+            {onRefreshOptions && f.node_id && (
+              <button
+                type="button"
+                className="btn ghost sm"
+                onClick={onRefreshOptions}
+                title="从 ComfyUI 刷新可选列表"
+              >
+                <RefreshCw size={11} />
+                刷新
+              </button>
+            )}
           </div>
           <select
             className="select"
             value={String(val ?? "")}
             onChange={(e) => setField(f.key, e.target.value)}
           >
-            {(f.options || []).map((opt) => (
+            {merged.options.map((opt) => (
               <option key={opt} value={opt}>
                 {opt}
               </option>
@@ -507,13 +543,71 @@ export const DynamicForm: React.FC<DynamicFormProps> = ({
       );
     }
 
+    const mergedStringOpts = mergeDynamicOptions(f, dynamicOptions?.[f.key], val);
+    const useDynamicSelect =
+      mergedStringOpts.hasDynamicOptions && !manualKeys[f.key];
+
+    if (useDynamicSelect) {
+      return (
+        <div key={f.key}>
+          <div className="field-label">
+            <span>{f.label}</span>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              {onRefreshOptions && (
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  onClick={onRefreshOptions}
+                  title="刷新 ComfyUI 已安装模型列表"
+                >
+                  <RefreshCw size={11} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn ghost sm"
+                onClick={() => setManualKeys((prev) => ({ ...prev, [f.key]: true }))}
+              >
+                手填
+              </button>
+            </div>
+          </div>
+          <select
+            className="select code-text"
+            value={String(val ?? "").trim()}
+            onChange={(e) => setField(f.key, e.target.value)}
+          >
+            {String(val ?? "").trim() === "" && (
+              <option value="">— 请选择 —</option>
+            )}
+            {mergedStringOpts.options.map((opt) => (
+              <option key={opt} value={opt}>
+                {mergedStringOpts.isCustomValue && opt === String(val ?? "").trim()
+                  ? `${opt}（未在当前列表）`
+                  : opt}
+              </option>
+            ))}
+          </select>
+        </div>
+      );
+    }
+
     return (
       <div key={f.key}>
         <div className="field-label">
           <span>{f.label}</span>
+          {mergedStringOpts.hasDynamicOptions && (
+            <button
+              type="button"
+              className="btn ghost sm"
+              onClick={() => setManualKeys((prev) => ({ ...prev, [f.key]: false }))}
+            >
+              切回列表 ({mergedStringOpts.options.length})
+            </button>
+          )}
         </div>
         <input
-          className="input selectable"
+          className="input selectable code-text"
           value={String(val ?? "")}
           placeholder={f.placeholder || ""}
           onChange={(e) => setField(f.key, e.target.value)}

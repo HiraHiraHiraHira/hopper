@@ -62,9 +62,13 @@ func MergeRecipes(groups ...[]Recipe) []Recipe {
 	byID := make(map[string]Recipe)
 	for _, g := range groups {
 		for _, r := range g {
-			if r.Schema.ID != "" {
-				byID[r.Schema.ID] = r
+			if r.Schema.ID == "" {
+				continue
 			}
+			if prev, exists := byID[r.Schema.ID]; exists && prev.Source == "builtin" && r.Source != "builtin" {
+				r.OverridesBuiltin = true
+			}
+			byID[r.Schema.ID] = r
 		}
 	}
 	out := make([]Recipe, 0, len(byID))

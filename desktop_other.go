@@ -31,6 +31,27 @@ func pickMediaFile(filter string) (string, error) {
 	return "", fmt.Errorf("当前平台未找到文件选择器（zenity/kdialog），请拖放文件到窗口")
 }
 
+func pickAssetFiles(filter string) ([]string, error) {
+	if path, err := exec.LookPath("zenity"); err == nil {
+		out, err := exec.Command(path, "--file-selection", "--multiple", "--separator=\n").Output()
+		if err != nil {
+			return nil, nil
+		}
+		var paths []string
+		for _, line := range strings.Split(string(out), "\n") {
+			if s := strings.TrimSpace(line); s != "" {
+				paths = append(paths, s)
+			}
+		}
+		return paths, nil
+	}
+	p, err := pickMediaFile(filter)
+	if err != nil || p == "" {
+		return nil, err
+	}
+	return []string{p}, nil
+}
+
 func openerCmd() string {
 	if runtime.GOOS == "darwin" {
 		return "open"

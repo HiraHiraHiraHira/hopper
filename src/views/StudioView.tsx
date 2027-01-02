@@ -3,13 +3,18 @@ import {
   ArrowRight,
   BookmarkPlus,
   Box,
+  Copy,
   ExternalLink,
   FolderOpen,
   Image as ImageIcon,
   Music,
+  Pencil,
   Play,
+  RotateCcw,
+  Search,
   Square,
   Terminal,
+  Trash2,
 } from "lucide-react";
 import {
   HopperService,
@@ -21,6 +26,7 @@ import {
   type RunnerSpec,
   type Schema,
 } from "../mygo";
+import type { ContextMenuItem } from "../components/ContextMenu";
 import { DynamicForm } from "../components/DynamicForm";
 import { findRecipeByCapability, findRunnerByCategory } from "../utils/recipeMatch";
 
@@ -39,9 +45,12 @@ interface StudioViewProps {
   sourceAssetID: string;
   onClearSourceAsset: () => void;
   fileURL: (p: string) => string;
+  optionsRefreshKey?: number;
   onReloadRecipes: () => Promise<void>;
   onOpenLightbox: (path: string, title: string, kind: string) => void;
   lightboxOpen?: boolean;
+  onOpenContextMenu: (e: React.MouseEvent, items: ContextMenuItem[]) => void;
+  onRequestRenameRecipe: (recipe: Recipe) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -97,9 +106,12 @@ export const StudioView: React.FC<StudioViewProps> = ({
   sourceAssetID,
   onClearSourceAsset,
   fileURL,
+  optionsRefreshKey,
   onReloadRecipes,
   onOpenLightbox,
   lightboxOpen,
+  onOpenContextMenu,
+  onRequestRenameRecipe,
   onNotify,
 }) => {
   const [mode, setMode] = useState<"recipe" | "runner">("recipe");
@@ -107,12 +119,42 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const [runnerValues, setRunnerValues] = useState<Record<string, unknown>>({});
   const [saveVariantOpen, setSaveVariantOpen] = useState(false);
   const [variantName, setVariantName] = useState("");
+  const [recipeFilter, setRecipeFilter] = useState("");
+  const [dynamicOptions, setDynamicOptions] = useState<Record<string, string[]>>({});
 
   const runners = config?.runners || [];
 
   const activeRecipe = useMemo(() => {
     return recipes.find((r) => r.schema.id === selectedRecipeID) || recipes[0] || null;
   }, [recipes, selectedRecipeID]);
+
+  useEffect(() => {
+    if (!activeRecipe) {
+      setDynamicOptions({});
+      return;
+    }
+    let cancelled = false;
+    HopperService.getRecipeFieldOptions(activeRecipe.schema.id, false)
+      .then((opts) => {
+        if (!cancelled) setDynamicOptions(opts || {});
+      })
+      .catch(() => {
+        if (!cancelled) setDynamicOptions({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRecipe?.schema.id, optionsRefreshKey]);
+
+  const handleRefreshFieldOptions = () => {
+    if (!activeRecipe) return;
+    HopperService.getRecipeFieldOptions(activeRecipe.schema.id, true)
+      .then((opts) => {
+        setDynamicOptions(opts || {});
+        onNotify("已同步 ComfyUI 最新模型列表");
+      })
+      .catch(() => onNotify("ComfyUI 离线，当前使用本地缓存列表"));
+  };
 
   const activeRunner = useMemo(() => {
     return runners.find((r) => r.id === selectedRunnerID) || runners[0] || null;
@@ -125,14 +167,81 @@ export const StudioView: React.FC<StudioViewProps> = ({
   }, [activeRunner, selectedRunnerID]);
 
   const groupedRecipes = useMemo(() => {
+    const q = recipeFilter.trim().toLowerCase();
     const groups: Record<string, Recipe[]> = {};
     for (const r of recipes) {
+      if (q && !`${r.schema.name} ${r.schema.id} ${r.schema.arch || ""}`.toLowerCase().includes(q)) {
+        continue;
+      }
       const cat = r.schema.category || "image";
       if (!groups[cat]) groups[cat] = [];
       groups[cat].push(r);
     }
     return groups;
-  }, [recipes]);
+  }, [recipes, recipeFilter]);
+
+  const openRecipeMenu = (e: React.MouseEvent, r: Recipe) => {
+    const items: ContextMenuItem[] = [
+      {
+        label: "重命名 / 编辑说明",
+        icon: <Pencil size={13} />,
+        onSelect: () => onRequestRenameRecipe(r),
+      },
+      {
+        label: "另存为变体",
+        icon: <BookmarkPlus size={13} />,
+        onSelect: () => {
+          setMode("recipe");
+          onSelectRecipe(r.schema.id);
+          setSaveVariantOpen(true);
+        },
+      },
+      {
+        label: "复制配方 ID",
+        icon: <Copy size={13} />,
+        onSelect: () => {
+          navigator.clipboard.writeText(r.schema.id).catch(() => {});
+          onNotify(`已复制配方 ID：${r.schema.id}`);
+        },
+      },
+    ];
+    if (r.source === "user" && r.dir && !r.dir.startsWith("builtin:")) {
+      items.push({
+        label: "在资源管理器中打开目录",
+        icon: <FolderOpen size={13} />,
+        onSelect: () => HopperService.revealInExplorer(r.dir),
+      });
+    }
+    if (r.overrides_builtin) {
+      items.push(
+        { kind: "separator" },
+        {
+          label: "恢复内置默认",
+          icon: <RotateCcw size={13} />,
+          onSelect: async () => {
+            await HopperService.deleteUserRecipe(r.schema.id);
+            await onReloadRecipes();
+            onNotify(`已恢复内置配方默认名称：${r.schema.id}`);
+          },
+        }
+      );
+    } else if (r.source === "user") {
+      items.push(
+        { kind: "separator" },
+        {
+          label: "删除自定义配方",
+          icon: <Trash2 size={13} />,
+          danger: true,
+          onSelect: async () => {
+            await HopperService.deleteUserRecipe(r.schema.id);
+            await onReloadRecipes();
+            onNotify(`已删除自定义配方：${r.schema.name}`);
+          },
+        }
+      );
+    }
+    onOpenContextMenu(e, items);
+  };
 
   const handleRun = async () => {
     if (mode === "runner" && activeRunner) {
@@ -243,7 +352,19 @@ export const StudioView: React.FC<StudioViewProps> = ({
     <div className="studio-shell">
       {/* Column 1: Recipe & Runner Selector */}
       <div className="studio-col" style={{ background: "var(--bg-canvas)" }}>
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {recipes.length > 6 && (
+            <div style={{ position: "relative" }}>
+              <Search size={12} style={{ position: "absolute", left: 9, top: 9, color: "var(--text-tertiary)" }} />
+              <input
+                className="input"
+                style={{ paddingLeft: 26, height: 30, fontSize: 12 }}
+                placeholder="筛选配方..."
+                value={recipeFilter}
+                onChange={(e) => setRecipeFilter(e.target.value)}
+              />
+            </div>
+          )}
           {Object.entries(groupedRecipes).map(([cat, list]) => (
             <div key={cat}>
               <div className="nav-section-label" style={{ paddingLeft: 4 }}>
@@ -259,10 +380,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       setMode("recipe");
                       onSelectRecipe(r.schema.id);
                     }}
+                    onContextMenu={(e) => openRecipeMenu(e, r)}
                   >
                     <div className="list-row-title" style={{ fontSize: 12.5 }}>
                       <span>{r.schema.name}</span>
-                      {r.source === "user" && <span className="tag">自定义</span>}
+                      {r.source === "user" && !r.overrides_builtin && <span className="tag">自定义</span>}
                     </div>
                     <div className="list-row-meta">
                       <span>{r.schema.arch || r.schema.category}</span>
@@ -372,6 +494,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
               values={values}
               onChange={onChangeValues}
               loras={loras}
+              dynamicOptions={dynamicOptions}
+              onRefreshOptions={handleRefreshFieldOptions}
               fileURL={fileURL}
               onNotify={onNotify}
             />
@@ -380,7 +504,6 @@ export const StudioView: React.FC<StudioViewProps> = ({
               <button className="btn primary" style={{ flex: 1, height: 38 }} onClick={handleRun} title="Ctrl+Enter">
                 <Play size={14} />
                 运行配方
-                <span className="kbd-hint">Ctrl + Enter</span>
               </button>
               {running && (
                 <button
@@ -431,7 +554,6 @@ export const StudioView: React.FC<StudioViewProps> = ({
               <button className="btn primary" style={{ flex: 1, height: 38 }} onClick={handleRun} title="Ctrl+Enter">
                 <Play size={14} />
                 运行外部引擎
-                <span className="kbd-hint">Ctrl + Enter</span>
               </button>
               {running && (
                 <button
@@ -487,7 +609,41 @@ export const StudioView: React.FC<StudioViewProps> = ({
           </div>
         )}
 
-        <div className="stage-frame">
+        <div
+          className="stage-frame"
+          onContextMenu={(e) => {
+            if (!stagePath || running) return;
+            const items: ContextMenuItem[] = [];
+            if (stageIsImage) {
+              items.push({
+                label: "在灯箱中查看大图",
+                icon: <ImageIcon size={13} />,
+                onSelect: () => onOpenLightbox(stagePath, latestDone?.title || "生成结果", "image"),
+              });
+            }
+            items.push(
+              {
+                label: "在资源管理器中显示",
+                icon: <FolderOpen size={13} />,
+                onSelect: () => HopperService.revealInExplorer(stagePath),
+              },
+              {
+                label: "用系统默认应用打开",
+                icon: <ExternalLink size={13} />,
+                onSelect: () => HopperService.openPath(stagePath),
+              },
+              {
+                label: "复制文件路径",
+                icon: <Copy size={13} />,
+                onSelect: () => {
+                  navigator.clipboard.writeText(stagePath).catch(() => {});
+                  onNotify("已复制文件路径");
+                },
+              }
+            );
+            onOpenContextMenu(e, items);
+          }}
+        >
           {running?.preview_uri ? (
             <img src={running.preview_uri} alt="Live preview" />
           ) : stagePath ? (

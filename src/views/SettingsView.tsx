@@ -65,6 +65,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return <div className="empty-state">加载配置中...</div>;
   }
 
+  const isDirty = Boolean(config && JSON.stringify(draft) !== JSON.stringify(config));
+  const hasJsonError = Object.values(runnerFieldsError).some(Boolean);
+
   const handleSave = async () => {
     const errEntries = Object.entries(runnerFieldsError).filter(([, msg]) => Boolean(msg));
     if (errEntries.length > 0) {
@@ -195,9 +198,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <FolderOpen size={13} />
             打开文件位置
           </button>
-          <button className="btn primary sm" disabled={saving} onClick={handleSave}>
+          <button
+            className="btn primary sm"
+            disabled={saving || !isDirty || hasJsonError}
+            onClick={handleSave}
+          >
             <Save size={13} />
-            {saving ? "保存中..." : "保存配置"}
+            {saving ? "保存中..." : isDirty ? "保存配置" : "已是最新"}
           </button>
         </div>
       </div>
@@ -286,6 +293,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <Plus size={12} />
             添加目录
           </button>
+        </div>
+        <div>
+          <div className="field-label">默认导入接收目录</div>
+          <select
+            className="select code-text"
+            value={draft.import_root || ""}
+            onChange={(e) => setDraft({ ...draft, import_root: e.target.value })}
+          >
+            <option value="">自动（使用首个有效模型目录）</option>
+            {(draft.model_roots || [])
+              .filter((mr) => mr.path.trim() !== "")
+              .map((mr) => (
+                <option key={mr.path} value={mr.path}>
+                  {mr.label} — {mr.path}
+                </option>
+              ))}
+          </select>
+          <div className="caption muted" style={{ marginTop: 4 }}>
+            拖入新底模、扩散模型或 LoRA 时默认归入此根目录下的标准分类子目录，导入确认前可随时更改。
+          </div>
         </div>
         {(draft.model_roots || []).map((mr, idx) => (
           <div key={idx} style={{ display: "grid", gridTemplateColumns: "150px 1fr auto", gap: 8 }}>
@@ -747,7 +774,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="panel panel-pad form-stack">
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <div>
-            <div className="section-title">接入 AI Agent（原生 MCP Server · 13 工具）</div>
+            <div className="section-title">接入 AI Agent（原生 MCP Server · 15 工具）</div>
             <div className="caption muted">
               将以下配置加入 Claude Code / Codex / DeepSeek Harness / Hermes / OpenCode，即可向 Hopper 推送草稿、注册配方或直接驱动队列。
             </div>
